@@ -1,0 +1,49 @@
+# Node / .NET generated output
+node_modules/
+dist/
+bundle/
+bin/
+obj/
+coverage/
+*.tsbuildinfo
+TestResults/
+plugin-test-results.json
+
+# Local build dependencies and generated interop are not redistributable here.
+deps/
+dependencies/
+vendor/
+interop/
+BepInEx/
+GameAssembly.dll
+UnityPlayer.dll
+global-metadata.dat
+*.CT
+
+# Local configuration, endpoints, credentials, and game data
+.env
+.env.*
+!.env.example
+bridge.json
+*.log
+*.dmp
+*.save
+*.sav
+local.settings.json
+appsettings.Local.json
+
+# Release archives are uploaded as release assets, not checked into source.
+artifacts/
+releases/
+*.zip
+*.7z
+*.tar.gz
+
+# Editor / OS files
+.vs/
+.idea/
+.vscode/
+Thumbs.db
+.DS_Store
+__pycache__/
+*.pyc

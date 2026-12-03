@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>DawnOfWarIV.McpBridge</AssemblyName>
+    <Version>0.1.0</Version>
+    <Description>Local offline game bridge for Dawn of War IV MCP.</Description>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(BepInExDir)' == ''">
+    <PackageReference Include="BepInEx.Unity.IL2CPP" Version="6.0.0-be.793" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(BepInExDir)' != ''">
+    <Reference Include="BepInEx.Core" HintPath="$(BepInExDir)\core\BepInEx.Core.dll" Private="false" />
+    <Reference Include="BepInEx.Unity.IL2CPP" HintPath="$(BepInExDir)\core\BepInEx.Unity.IL2CPP.dll" Private="false" />
+    <Reference Include="0Harmony" HintPath="$(BepInExDir)\core\0Harmony.dll" Private="false" />
+  </ItemGroup>
+  <Target Name="VerifyBepInEx" BeforeTargets="ResolveReferences">
+    <Error Condition="'$(BepInExDir)' != '' And !Exists('$(BepInExDir)\core\BepInEx.Unity.IL2CPP.dll')" Text="Set BepInExDir to a BepInEx 6 IL2CPP BepInEx directory. Loader/game DLLs are not redistributed." />
+  </Target>
+</Project>

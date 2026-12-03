@@ -1,0 +1,22 @@
+# Plugin transport tests
+
+These tests compile the production `BridgeProtocol.cs` and `GameAdapter.cs` into a .NET 10 console harness. They do not load or redistribute game binaries, metadata, BepInEx, or generated IL2CPP interop.
+
+Run on Windows, after building `server/dist`:
+
+```powershell
+cd plugin-tests
+dotnet run --project PluginTests.csproj --configuration Release
+```
+
+The run writes `plugin-test-results.json` and returns a nonzero exit code if any check fails. It uses an isolated discovery directory beneath its own build output; it does not alter the real game's bridge discovery file.
+
+The suite exercises the real C# named-pipe server, including a call from the production Node.js `BridgeClient`. It checks authentication, request/response bounds, request-ID replay behavior, queue limits and expiry, disconnection cancellation, malformed input, and adapter control gates.
+
+The small `fixtures` projects are independently written ordinary .NET assemblies with the API shapes required by the adapter. They establish control-flow behavior for offline/ownership/visibility/generation/pause guards. They do **not** prove that these signatures bind in IL2CPP, that an in-game order succeeds, or that an actual game uses exactly the fixture's semantics.
+
+The entity-service fixture models its nullable entity-type filter as a reference proxy with a public default constructor and `HasValue == false`. It rejects a null reference, covering the argument shape required by the inspected generated IL2CPP wrapper. This is still a fixture-level regression check, not a test of the native marshaller.
+
+The Windows current-user-only pipe flag is exercised for a same-user client. Access from another Windows account is not tested by this suite. Live game and cross-account validation must be recorded separately.
+
+The delayed queue expiry case deliberately waits slightly more than 12 seconds. The rest of the test run does not need a game instance.

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="../plugin/BridgeProtocol.cs" Link="BridgeProtocol.cs" />
+    <Compile Include="../plugin/GameAdapter.cs" Link="GameAdapter.cs" />
+    <ProjectReference Include="fixtures/GameCore/GameCore.csproj" />
+    <ProjectReference Include="fixtures/GameLib/GameLib.csproj" />
+    <ProjectReference Include="fixtures/Entities/Entities.csproj" />
+    <ProjectReference Include="fixtures/Gameplay/Gameplay.csproj" />
+  </ItemGroup>
+</Project>

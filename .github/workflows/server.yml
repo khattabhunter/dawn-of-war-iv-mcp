@@ -1,0 +1,70 @@
+name: MCP server
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Node ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts
+      - name: Type check, build, and test
+        run: npm run check
+      - name: Check packaged CLI entrypoint
+        run: node dist/index.js --version
+      - name: Build and verify standalone server
+        run: npm run bundle && npm run test:bundle
+
+  windows:
+    name: Windows plugin and transport
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - uses: actions/setup-dotnet@d4c94342e560b34958eacfc5d055d21461ed1c5d # v5.0.0
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install locked server dependencies
+        working-directory: server
+        run: npm ci --ignore-scripts
+      - name: Build server and run Windows MCP tests
+        working-directory: server
+        run: npm run check
+      - name: Restore pinned loader references
+        run: dotnet restore plugin/DawnOfWarIV.McpBridge.csproj --locked-mode
+      - name: Compile plugin
+        run: dotnet build plugin/DawnOfWarIV.McpBridge.csproj -c Release --no-restore
+      - name: Test adapter and real pipe transport
+        run: dotnet run --project plugin-tests/PluginTests.csproj -c Release

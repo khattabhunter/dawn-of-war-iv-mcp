@@ -1,0 +1,16 @@
+name: Feature request
+description: Suggest a game capability or client improvement.
+title: "[Feature]: "
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What should the integration enable?
+      description: Describe a concrete game task and the result you want.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Relevant details
+      description: Include the game build, faction/mode, and any public documentation. Do not upload game files or private session data.

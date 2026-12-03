@@ -1,0 +1,47 @@
+name: Bug report
+description: Report an observed problem with the MCP server or game bridge.
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Include only redacted diagnostics. Never attach bridge.json, session tokens,
+        game binaries, generated interop assemblies, saves, or account credentials.
+        Report suspected security vulnerabilities privately as described in docs/SECURITY.md.
+  - type: input
+    id: versions
+    attributes:
+      label: Game, loader, and MCP release versions
+      placeholder: Exact game build; BepInEx Pack version; plugin/server release
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Windows and MCP client
+      placeholder: Windows version and client name/version
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps and actual result
+      description: Include the tool name, redacted arguments, expected behavior, and what happened in the game.
+    validations:
+      required: true
+  - type: textarea
+    id: capabilities
+    attributes:
+      label: Capabilities and redacted error
+      description: Include the relevant capability status and short error. Remove tokens and personal paths.
+  - type: dropdown
+    id: session
+    attributes:
+      label: Where did it happen?
+      options:
+        - Offline single-player match
+        - Main menu or startup
+        - Game not running
+        - Another session type
+    validations:
+      required: true
