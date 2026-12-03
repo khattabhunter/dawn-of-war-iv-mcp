@@ -2,7 +2,7 @@
 
 An original, open-source integration that connects an MCP-compatible AI client to **Warhammer 40,000: Dawn of War IV** through a local game plugin. Commands use the game's own interfaces; no mouse automation is required.
 
-[Source and issues](https://github.com/khattabhunter/dawn-of-war-iv-mcp)
+[Source and issues](https://github.com/khattabhunter/dawn-of-war-iv-mcp) · [Nexus Mods page](https://www.nexusmods.com/warhammer40000dawnofwariv/mods/29)
 
 ![Technical overview of the MCP client, local bridge and offline game connection; this is not a complete game-playing bot.](docs/media/overview.png)
 

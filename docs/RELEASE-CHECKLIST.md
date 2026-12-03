@@ -30,11 +30,11 @@ This document is a maintainer checklist. It is not evidence that the checks have
 - [ ] Push the reviewed source tree and tag the exact tested commit.
 - [ ] Add release archives, checksums, and the redacted live-validation results.
 - [ ] Enable issue reporting and, if available, private vulnerability reporting.
-- [ ] Add the Nexus link only after the page exists; do not publish a guessed URL.
+- [x] Add the verified public Nexus page link to the README.
 
 ## Nexus Mods
 
-Current upload draft: [Dawn of War IV MCP Bridge, mod 29](https://www.nexusmods.com/warhammer40000dawnofwariv/mods/29). **Not yet published.** Verify publication before advertising this as a public download or adding it to the README's download links.
+Published on 3 December 2026: [Dawn of War IV MCP - Offline AI Bridge, mod 29](https://www.nexusmods.com/warhammer40000dawnofwariv/mods/29), version **0.1.0-alpha.1**. File **80** contains the verified GitHub release ZIP, and the overview image is published. Nexus reported the file scan as pending at the publication check; download availability has not yet been confirmed.
 
 - [ ] Use the correct [Dawn of War IV game category](https://www.nexusmods.com/games/warhammer40000dawnofwariv).
 - [ ] Add the [BepInEx Pack](https://www.nexusmods.com/warhammer40000dawnofwariv/mods/2) as a requirement.
