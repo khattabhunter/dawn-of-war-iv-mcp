@@ -12,8 +12,16 @@ using Assets.Code.Entities;
 var results=new List<object>();
 var failed=0;
 var timer=Stopwatch.StartNew();
+var testsDirectory=FindTestsDirectory();
 var scratch=Path.Combine(AppContext.BaseDirectory,"scratch",Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(scratch);
+string FindTestsDirectory()
+{
+    for(var directory=new DirectoryInfo(AppContext.BaseDirectory);directory!=null;directory=directory.Parent)
+        if(File.Exists(Path.Combine(directory.FullName,"PluginTests.csproj"))&&File.Exists(Path.Combine(directory.FullName,"node-interop.mjs")))
+            return directory.FullName;
+    throw new DirectoryNotFoundException("Run the plugin test build from its source checkout; node-interop.mjs was not found above the build output.");
+}
 async Task Test(string name,Func<Task> test)
 {
     try { await test(); results.Add(new {name,passed=true}); Console.WriteLine("PASS "+name); }
@@ -128,7 +136,7 @@ using(var bridge=new PipeBridge(Dispatch,s=>{lock(pipeLogs)pipeLogs.Add(s);},scr
     await Test("production Node client interoperates with C# named pipe",async()=>
     {
         var psi=new ProcessStartInfo("node"){RedirectStandardOutput=true,RedirectStandardError=true,UseShellExecute=false,CreateNoWindow=true};
-        psi.ArgumentList.Add(Path.Combine(Directory.GetCurrentDirectory(),"node-interop.mjs"));psi.ArgumentList.Add(discoveryPath);
+        psi.ArgumentList.Add(Path.Combine(testsDirectory,"node-interop.mjs"));psi.ArgumentList.Add(discoveryPath);
         using var process=Process.Start(psi)!;var stdout=process.StandardOutput.ReadToEndAsync();var stderr=process.StandardError.ReadToEndAsync();
         await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(6));
         Check(process.ExitCode==0,"Node client failed: "+await stderr);Check((await stdout).Contains("PASS Node-to-C#"),"Node client did not complete.");
@@ -314,7 +322,7 @@ await Test("expired queued work never executes on a delayed game update",async()
     await Task.Delay(TimeSpan.FromSeconds(12.1));q.Drain();await RejectTask(task,"EXPIRED");Check(executed==0,"Expired work executed.");
 });
 var report=new {scope="Plugin transport and adapter fixture tests; not live IL2CPP game proof",passed=results.Count-failed,failed,total=results.Count,elapsedSeconds=timer.Elapsed.TotalSeconds,tests=results};
-var reportPath=Path.Combine(Directory.GetCurrentDirectory(),"plugin-test-results.json");
+var reportPath=Path.Combine(testsDirectory,"plugin-test-results.json");
 await File.WriteAllTextAsync(reportPath,JsonSerializer.Serialize(report,new JsonSerializerOptions{WriteIndented=true}));
 Console.WriteLine($"RESULT {results.Count-failed}/{results.Count} passed; report={reportPath}");
 return failed==0?0:1;

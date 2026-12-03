@@ -9,7 +9,7 @@ cd plugin-tests
 dotnet run --project PluginTests.csproj --configuration Release
 ```
 
-The run writes `plugin-test-results.json` and returns a nonzero exit code if any check fails. It uses an isolated discovery directory beneath its own build output; it does not alter the real game's bridge discovery file.
+The run writes `plugin-tests/plugin-test-results.json` and returns a nonzero exit code if any check fails. Test assets are resolved from the build output's source checkout, so `dotnet run --project plugin-tests/PluginTests.csproj --configuration Release` also works from the repository root. It uses an isolated discovery directory beneath its own build output; it does not alter the real game's bridge discovery file.
 
 The suite exercises the real C# named-pipe server, including a call from the production Node.js `BridgeClient`. It checks authentication, request/response bounds, request-ID replay behavior, queue limits and expiry, disconnection cancellation, malformed input, and adapter control gates.
 

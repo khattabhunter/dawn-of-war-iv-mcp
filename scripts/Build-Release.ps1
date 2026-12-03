@@ -40,7 +40,7 @@ function Copy-ReleaseFile([string]$Source, [string]$RelativePath) {
     Copy-Item -LiteralPath $Source -Destination $target
 }
 
-foreach ($required in @('LICENSE', 'README.md', 'NuGet.Config', 'server\package-lock.json', 'plugin\packages.lock.json', 'scripts\Install.ps1')) {
+foreach ($required in @('LICENSE', 'README.md', 'NuGet.Config', 'server\package-lock.json', 'plugin\packages.lock.json', 'scripts\Install.ps1', 'scripts\Test-Install.ps1')) {
     if (-not (Test-Path -LiteralPath (Join-Path $RepositoryRoot $required) -PathType Leaf)) { throw "Required source file missing: $required" }
 }
 if (Test-Path -LiteralPath $ArchivePath) {
@@ -67,6 +67,9 @@ if (Test-Path -LiteralPath $PluginTests -PathType Leaf) {
     Invoke-Checked $dotnet @('run', '--project', $PluginTests, '--configuration', 'Release', '--no-restore') (Join-Path $RepositoryRoot 'plugin-tests')
 }
 
+$InstallerTestDirectory = Join-Path $RepositoryRoot ('artifacts\installer-tests-' + [Guid]::NewGuid().ToString('N'))
+& (Join-Path $PSScriptRoot 'Test-Install.ps1') -OutputDirectory $InstallerTestDirectory
+
 $package = Get-Content -LiteralPath (Join-Path $ServerDirectory 'package.json') -Raw | ConvertFrom-Json
 if ($package.version -ne $Version) { throw "Server package version $($package.version) does not match release version $Version." }
 [void][IO.Directory]::CreateDirectory($OutputDirectory)
@@ -87,11 +90,40 @@ Copy-ReleaseFile (Join-Path $PSScriptRoot 'Install.ps1') 'Install.ps1'
 $DocsDirectory = Join-Path $RepositoryRoot 'docs'
 if (Test-Path -LiteralPath $DocsDirectory -PathType Container) {
     foreach ($file in Get-ChildItem -LiteralPath $DocsDirectory -File -Recurse | Sort-Object FullName) {
+        if ($file.Name -eq 'NEXUS-DESCRIPTION.md') { continue }
+        if ($file.Extension -notin @('.md', '.txt', '.json', '.toml', '.png', '.jpg', '.svg')) { throw "Unexpected documentation artifact: $($file.Name)" }
         if (($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw "Documentation links are not packaged: $($file.FullName)" }
         $relative = $file.FullName.Substring($DocsDirectory.Length).TrimStart('\', '/')
         Copy-ReleaseFile $file.FullName (Join-Path 'docs' $relative)
     }
 }
+
+$buildReport = [ordered]@{
+    version = $Version
+    nodeVersion = ((& node --version) | Out-String).Trim()
+    dotnetSdkVersion = ((& $dotnet --version) | Out-String).Trim()
+    checks = @(
+        [ordered]@{ command = 'npm ci --ignore-scripts --no-fund'; status = 'passed' },
+        [ordered]@{ command = 'npm run check'; status = 'passed' },
+        [ordered]@{ command = 'npm run bundle'; status = 'passed' },
+        [ordered]@{ command = 'npm run test:bundle'; status = 'passed' },
+        [ordered]@{ command = 'dotnet restore plugin/DawnOfWarIV.McpBridge.csproj --locked-mode'; status = 'passed' },
+        [ordered]@{ command = 'dotnet build plugin/DawnOfWarIV.McpBridge.csproj --configuration Release --no-restore'; status = 'passed' }
+        [ordered]@{ command = 'scripts/Test-Install.ps1'; status = 'passed' }
+    )
+    gameValidation = 'not performed'
+    testScope = 'Automated protocol and isolated fixtures; these checks do not establish live game behavior.'
+}
+if (Test-Path -LiteralPath $PluginTests -PathType Leaf) {
+    $buildReport.checks += [ordered]@{ command = 'dotnet run --project plugin-tests/PluginTests.csproj --configuration Release --no-restore'; status = 'passed' }
+    $pluginResult = Join-Path $RepositoryRoot 'plugin-tests\plugin-test-results.json'
+    if (Test-Path -LiteralPath $pluginResult -PathType Leaf) {
+        $resultText = Get-Content -LiteralPath $pluginResult -Raw
+        if ($resultText -notmatch '(?i)([a-z]:[\\/]|\\\\[^\\]|/Users/|/home/)') { Copy-ReleaseFile $pluginResult 'validation\plugin-test-results.json' }
+    }
+}
+Copy-ReleaseFile (Join-Path $InstallerTestDirectory 'installer-test-results.json') 'validation\installer-test-results.json'
+[IO.File]::WriteAllText((Join-Path $StageDirectory 'build-report.json'), (($buildReport | ConvertTo-Json -Depth 7) + "`n"), (New-Object Text.UTF8Encoding($false)))
 
 $manifestFiles = @()
 foreach ($file in Get-ChildItem -LiteralPath $StageDirectory -File -Recurse | Sort-Object FullName) {

@@ -36,6 +36,10 @@ The release README gives the exact packaged entrypoint and a copyable configurat
 
 No token needs to be copied into the MCP configuration. The plugin creates the local discovery document and the server reads it. Never upload that document to an issue or paste its token into chat.
 
+### Connection troubleshooting
+
+Run the game and MCP client under the same Windows account. Prefer launching the game normally, without administrator privileges. If a pipe connection reports `ACCESS_DENIED`, check that both processes use the same account and compatible elevation levels; an elevated game may require a matching elevated client. The bridge and installer do not elevate either process automatically.
+
 ## First connection
 
 1. Start an offline match.

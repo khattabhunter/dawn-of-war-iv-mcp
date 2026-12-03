@@ -13,7 +13,7 @@ $GameRoot = [IO.Path]::GetFullPath($GameDirectory).TrimEnd('\', '/')
 $Version = '0.1.0-alpha.1'
 
 function Get-SafeChild([string]$Root, [string]$Relative) {
-    if ([IO.Path]::IsPathRooted($Relative) -or $Relative -match '(^|[\\/])\.\.([\\/]|$)') { throw "Unsafe relative path: $Relative" }
+    if ([IO.Path]::IsPathRooted($Relative) -or $Relative -match '(^|[\\/])\.\.([\\/]|$)' -or $Relative -match '[:\x00-\x1f]') { throw "Unsafe relative path: $Relative" }
     $fullRoot = [IO.Path]::GetFullPath($Root).TrimEnd('\', '/')
     $full = [IO.Path]::GetFullPath((Join-Path $fullRoot $Relative))
     if (-not $full.StartsWith($fullRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) { throw "Path escapes its intended directory: $Relative" }
