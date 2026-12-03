@@ -13,46 +13,98 @@ public sealed class BridgeException : Exception
     public BridgeException(string code, string message) : base(message) => Code = code;
 }
 
+/// <summary>A main-thread operation that may yield until a later game update.</summary>
+public interface IMainThreadOperation
+{
+    bool TryExecute(CancellationToken cancellation, out object? result);
+}
+
+public sealed class ImmediateOperation : IMainThreadOperation
+{
+    private readonly Func<object> _execute;
+    public ImmediateOperation(Func<object> execute) => _execute = execute;
+    public bool TryExecute(CancellationToken cancellation, out object? result)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        result = _execute();
+        return true;
+    }
+}
+
 public sealed class MainThreadQueue
 {
-    private sealed record Work(Func<object> Execute, TaskCompletionSource<object> Completion,
-        CancellationToken Cancellation, long Deadline);
-    private readonly ConcurrentQueue<Work> _queue = new();
-    private int _count;
-    public Task<object> Enqueue(Func<object> execute, CancellationToken cancellation)
+    private sealed record Work(Func<IMainThreadOperation> Begin, TaskCompletionSource<object> Completion,
+        CancellationToken Cancellation, long Deadline)
     {
-        if (Interlocked.Increment(ref _count) > 32)
+        public IMainThreadOperation? Operation { get; set; }
+    }
+    private readonly ConcurrentQueue<Work> _queue = new();
+    private readonly object _gate = new();
+    private Work? _active;
+    private bool _stopped;
+    private int _count;
+    public Task<object> Enqueue(Func<object> execute, CancellationToken cancellation) =>
+        EnqueueOperation(() => new ImmediateOperation(execute), cancellation);
+
+    public Task<object> EnqueueOperation(Func<IMainThreadOperation> begin, CancellationToken cancellation)
+    {
+        lock (_gate)
         {
-            Interlocked.Decrement(ref _count);
-            throw new BridgeException("BUSY", "The game command queue is full.");
+            if (_stopped) throw new BridgeException("STOPPED", "The game bridge stopped.");
+            if (_count >= 32) throw new BridgeException("BUSY", "The game command queue is full.");
+            var completion = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var registration = cancellation.Register(() => completion.TrySetCanceled(cancellation));
+            _ = completion.Task.ContinueWith(_ => registration.Dispose(), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            _queue.Enqueue(new Work(begin, completion, cancellation,
+                Stopwatch.GetTimestamp() + Stopwatch.Frequency * 12));
+            _count++;
+            return completion.Task;
         }
-        var completion = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var registration = cancellation.Register(() => completion.TrySetCanceled(cancellation));
-        _ = completion.Task.ContinueWith(_ => registration.Dispose(), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-        _queue.Enqueue(new Work(execute, completion, cancellation,
-            Stopwatch.GetTimestamp() + Stopwatch.Frequency * 12));
-        return completion.Task;
     }
     public void Drain()
     {
-        for (var n = 0; n < 8 && _queue.TryDequeue(out var work); n++)
+        lock (_gate)
         {
-            Interlocked.Decrement(ref _count);
-            if (work.Cancellation.IsCancellationRequested || Stopwatch.GetTimestamp() > work.Deadline)
+            if (_stopped) return;
+            for (var n = 0; n < 8; n++)
             {
-                work.Completion.TrySetException(new BridgeException("EXPIRED", "Request expired before game execution."));
-                continue;
+                if (_active == null && !_queue.TryDequeue(out _active)) break;
+                var work = _active!;
+                if (work.Completion.Task.IsCompleted || work.Cancellation.IsCancellationRequested || Stopwatch.GetTimestamp() > work.Deadline)
+                {
+                    work.Completion.TrySetException(new BridgeException("EXPIRED", "Request expired before game execution completed."));
+                    FinishActive();
+                    continue;
+                }
+                try
+                {
+                    work.Operation ??= work.Begin();
+                    // A pending operation owns the queue across updates. In particular,
+                    // another order cannot replace its selection before native dispatch.
+                    if (!work.Operation.TryExecute(work.Cancellation, out var result)) break;
+                    work.Completion.TrySetResult(result!);
+                }
+                catch (Exception ex) { work.Completion.TrySetException(ex); }
+                FinishActive();
             }
-            try { work.Completion.TrySetResult(work.Execute()); }
-            catch (Exception ex) { work.Completion.TrySetException(ex); }
         }
     }
+    private void FinishActive() { _active = null; _count--; }
     public void Stop()
     {
-        while (_queue.TryDequeue(out var work))
+        lock (_gate)
         {
-            Interlocked.Decrement(ref _count);
-            work.Completion.TrySetException(new BridgeException("STOPPED", "The game bridge stopped."));
+            _stopped = true;
+            if (_active != null)
+            {
+                _active.Completion.TrySetException(new BridgeException("STOPPED", "The game bridge stopped."));
+                FinishActive();
+            }
+            while (_queue.TryDequeue(out var work))
+            {
+                _count--;
+                work.Completion.TrySetException(new BridgeException("STOPPED", "The game bridge stopped."));
+            }
         }
     }
 }

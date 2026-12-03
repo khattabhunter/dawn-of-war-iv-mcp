@@ -34,6 +34,8 @@ This document is a maintainer checklist. It is not evidence that the checks have
 
 ## Nexus Mods
 
+Current upload draft: [Dawn of War IV MCP Bridge, mod 29](https://www.nexusmods.com/warhammer40000dawnofwariv/mods/29). **Not yet published.** Verify publication before advertising this as a public download or adding it to the README's download links.
+
 - [ ] Use the correct [Dawn of War IV game category](https://www.nexusmods.com/games/warhammer40000dawnofwariv).
 - [ ] Add the [BepInEx Pack](https://www.nexusmods.com/warhammer40000dawnofwariv/mods/2) as a requirement.
 - [ ] Use an accurate category such as Utilities/Miscellaneous as available in the form.

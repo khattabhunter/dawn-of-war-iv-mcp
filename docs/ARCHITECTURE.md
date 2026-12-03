@@ -51,7 +51,7 @@ The client keeps both pipe directions open while awaiting its response, then clo
 
 This is the public contract. The presence of a tool name is not proof that its game capability is supported by a particular build. Call `dow4_get_capabilities` first.
 
-The table includes protocol capabilities reserved for later adapters. Version 0.1.0-alpha.1 does not expose retreat or simulation stepping; its events are only a journal of bridge-issued commands. All current gameplay bindings await live validation.
+The table lists the tools exposed by version 0.1.0-alpha.1 on its supported build. Its events are only a journal of bridge-issued commands. Live observations and remaining gaps are recorded in [VALIDATION.md](VALIDATION.md).
 
 | MCP tool | Bridge method | Purpose |
 | --- | --- | --- |
@@ -60,11 +60,14 @@ The table includes protocol capabilities reserved for later adapters. Version 0.
 | `dow4_get_state` | `game.state` | Read the adapter's current match snapshot. |
 | `dow4_list_entities` | `game.entities` | Read a bounded list of local or player-visible entities. |
 | `dow4_get_events` | `game.events` | Read a bounded sequence of recent events. |
-| `dow4_issue_order` | `game.order` | Issue a supported move, attack-move, attack, stop, or retreat order. |
+| `dow4_issue_order` | `game.order` | Issue move, attack-move, attack or stop in an unpaused offline match. |
 | `dow4_set_paused` | `game.pause` | Set pause state when supported. |
-| `dow4_step` | `game.step` | Advance a bounded simulation interval when supported. |
+
+Retreat and simulation stepping have protocol definitions reserved for a later adapter; this release does not advertise or execute them. Orders require an observed time manager and reject a paused match before selection or command dispatch. The native game handler otherwise silently discards ordinary orders while paused.
 
 Orders identify entities with adapter-provided IDs. Clients must refresh state when entities disappear, ownership changes, the match changes, or the plugin session restarts. IDs must never be interpreted as arbitrary native addresses.
+
+Orders retain the FIFO queue head across updates: selection is requested first, then native dispatch waits for a later simulation tick and exact selected-ID equality. Session/player identity, pause and entity/target validity are checked again before dispatch. Selection confirmation is limited to three seconds. Cancellation or expiry can leave first-phase selection changes in place; it prevents a later gameplay command. Reads/pause requests queued behind the order wait for resolution or cancellation. A successful acknowledgement and journal entry are produced only after native invocation succeeds.
 
 ## Game version changes
 

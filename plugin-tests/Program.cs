@@ -30,6 +30,19 @@ async Task Test(string name,Func<Task> test)
 void Check(bool ok,string why){if(!ok)throw new Exception(why);}
 JsonElement Json(object value)=>JsonSerializer.SerializeToElement(value);
 JsonElement Execute(GameAdapter a,string method,object args)=>Json(a.Execute(method,Json(args)));
+void BeginOrder(GameAdapter a,JsonElement args)=>a.CreateOperation("game.order",args).TryExecute(CancellationToken.None,out _);
+(Game Game,EntityService Entities,TimeScaleManager Time,GameAdapter Adapter,MainThreadQueue Queue) NewDelayedFixture()
+{
+    var fixtureGame=new Game();var fixtureEntities=new EntityService();var fixtureTime=new TimeScaleManager();
+    fixtureEntities.Items[13]=new(13,true,true,true);
+    ServiceLocator.Services[typeof(Game)]=fixtureGame;
+    ServiceLocator.Services[typeof(EntityService)]=fixtureEntities;
+    ServiceLocator.Services[typeof(SpatialService)]=new SpatialService();
+    var fixtureAdapter=new GameAdapter(_=>{},allowControl:true);fixtureAdapter.ObserveTimeManager(fixtureTime);
+    return(fixtureGame,fixtureEntities,fixtureTime,fixtureAdapter,new MainThreadQueue());
+}
+Task<object> QueueOrder(GameAdapter adapter,MainThreadQueue queue,object args,CancellationToken cancellation=default)
+    =>queue.EnqueueOperation(()=>adapter.CreateOperation("game.order",Json(args)),cancellation);
 void Reject(Action call,string code)
 {
     try {call();throw new Exception("Expected rejection "+code);}
@@ -225,11 +238,17 @@ await Test("default adapter allows data and rejects all control",()=>
     Check(!readOnly.Methods.Contains("game.order")&&!readOnly.Methods.Contains("game.pause"),"Default adapter advertises game control.");
     Check(readOnly.OrderKinds.Length==0,"Default adapter still advertises supported order kinds.");
     Check(Execute(readOnly,"game.state",new{}).GetProperty("available").GetBoolean(),"Read-only state unavailable.");
-    Reject(()=>readOnly.Execute("game.order",Json(new{kind="stop",entityIds=new[]{11}})),"NOT_SUPPORTED");
+    Reject(()=>BeginOrder(readOnly,Json(new{kind="stop",entityIds=new[]{11}})),"NOT_SUPPORTED");
     Reject(()=>readOnly.Execute("game.pause",Json(new{paused=true})),"NOT_SUPPORTED");
     Check(game.Calls.Count==before&&!time.IsPaused,"Default adapter changed the game.");return Task.CompletedTask;
 });
 await Test("adapter binds independently supplied fixture API shapes",()=>{adapter=new GameAdapter(_=>{},allowControl:true);adapter.ObserveTimeManager(time);return Task.CompletedTask;});
+await Test("orders require an observed time manager before selection",()=>
+{
+    var unobserved=new GameAdapter(_=>{},allowControl:true);var before=game.Calls.Count;
+    Reject(()=>BeginOrder(unobserved,Json(new{kind="stop",entityIds=new[]{11}})),"GAME_NOT_UPDATING");
+    Check(game.Calls.Count==before,"Missing time manager allowed a native selection or command.");return Task.CompletedTask;
+});
 if(adapter!=null)
 {
     var a=adapter;
@@ -256,39 +275,62 @@ if(adapter!=null)
     await Test("multiplayer mutation is rejected before any selection",()=>
     {
         game.IsMultiplayerGame=true;var before=game.Calls.Count;
-        try{Reject(()=>a.Execute("game.order",Json(new{kind="stop",entityIds=new[]{11}})),"OFFLINE_MATCH_REQUIRED");Check(game.Calls.Count==before,"Multiplayer changed selection.");}
+        try{Reject(()=>BeginOrder(a,Json(new{kind="stop",entityIds=new[]{11}})),"OFFLINE_MATCH_REQUIRED");Check(game.Calls.Count==before,"Multiplayer changed selection.");}
         finally{game.IsMultiplayerGame=false;}return Task.CompletedTask;
     });
     await Test("finished battle rejects commands",()=>
     {
-        game.BattleView.GameFinished=true;try{Reject(()=>a.Execute("game.order",Json(new{kind="stop",entityIds=new[]{11}})),"BATTLE_NOT_READY");}
+        game.BattleView.GameFinished=true;try{Reject(()=>BeginOrder(a,Json(new{kind="stop",entityIds=new[]{11}})),"BATTLE_NOT_READY");}
         finally{game.BattleView.GameFinished=false;}return Task.CompletedTask;
     });
     await Test("stale battle generation rejects before any native call",()=>
     {
-        var before=game.Calls.Count;Reject(()=>a.Execute("game.order",Json(new{kind="stop",entityIds=new[]{11},expectedBattleGeneration=6})),"STALE_BATTLE");
+        var before=game.Calls.Count;Reject(()=>BeginOrder(a,Json(new{kind="stop",entityIds=new[]{11},expectedBattleGeneration=6})),"STALE_BATTLE");
         Check(game.Calls.Count==before,"Stale request changed game selection.");return Task.CompletedTask;
     });
     await Test("foreign or unselectable entity rejected before selection",()=>
     {
         var before=game.Calls.Count;
-        foreach(var id in new[]{21,12,999})Reject(()=>a.Execute("game.order",Json(new{kind="stop",entityIds=new[]{id}})),"INVALID_ENTITY");
+        foreach(var id in new[]{21,12,999})Reject(()=>BeginOrder(a,Json(new{kind="stop",entityIds=new[]{id}})),"INVALID_ENTITY");
         Check(game.Calls.Count==before,"Invalid entity changed selection.");return Task.CompletedTask;
     });
     await Test("hidden and allied attack targets rejected before selection",()=>
     {
         var before=game.Calls.Count;
-        foreach(var id in new[]{22,31,11})Reject(()=>a.Execute("game.order",Json(new{kind="attack",entityIds=new[]{11},targetId=id})),"INVALID_TARGET");
+        foreach(var id in new[]{22,31,11})Reject(()=>BeginOrder(a,Json(new{kind="attack",entityIds=new[]{11},targetId=id})),"INVALID_TARGET");
         Check(game.Calls.Count==before,"Invalid target changed selection.");return Task.CompletedTask;
     });
-    await Test("native 2D move contract accepts x and y",()=>
+    await Test("native 2D move contract accepts x and y",async()=>
     {
-        var r=Execute(a,"game.order",new{kind="move",entityIds=new[]{11},position=new{x=10f,y=20f},expectedBattleGeneration=7});
-        Check(r.GetProperty("status").GetString()=="queued"&&game.LastDestination.x==10&&game.LastDestination.y==20,"Wrong native destination.");return Task.CompletedTask;
+        var queue=new MainThreadQueue();
+        var pending=queue.EnqueueOperation(()=>a.CreateOperation("game.order",Json(new{kind="move",entityIds=new[]{11},position=new{x=10f,y=20f},expectedBattleGeneration=7})),CancellationToken.None);
+        queue.Drain();Check(!pending.IsCompleted,"Order completed before queued selection applied.");
+        game.AdvanceTick();queue.Drain();var r=Json(await pending.WaitAsync(TimeSpan.FromSeconds(1)));
+        Check(r.GetProperty("status").GetString()=="queued"&&game.LastDestination.x==10&&game.LastDestination.y==20,"Wrong native destination.");
+    });
+    await Test("paused orders are rejected before selection or command mutation",()=>
+    {
+        var before=game.Calls.Count;var destination=game.LastDestination;
+        var sequence=Execute(a,"game.state",new{}).GetProperty("eventSequence").GetInt64();
+        foreach(var cause in new[]{PauseCause.UserMenu,PauseCause.PauseFeature})
+        {
+            time.Pause(cause);
+            try
+            {
+                foreach(var kind in new[]{"move","attack_move","attack","stop"})
+                    Reject(()=>BeginOrder(a,Json(new{kind,entityIds=new[]{11},position=new{x=30f,y=40f},targetId=21})),"GAME_PAUSED");
+                Check(game.Calls.Count==before,"Paused order changed selection or dispatched a native command.");
+                Check(game.LastDestination.x==destination.x&&game.LastDestination.y==destination.y,"Paused order changed destination.");
+                Check(Execute(a,"game.state",new{}).GetProperty("eventSequence").GetInt64()==sequence,"Rejected paused order emitted a success event.");
+                Check(time.IsPaused&&time.Causes.SetEquals(new[]{cause}),"Order changed the existing pause.");
+            }
+            finally{time.Resume(cause);}
+        }
+        return Task.CompletedTask;
     });
     await Test("unsupported order does not mutate selection",()=>
     {
-        var before=game.Calls.Count;Reject(()=>a.Execute("game.order",Json(new{kind="retreat",entityIds=new[]{11}})),"NOT_SUPPORTED");Check(game.Calls.Count==before,"Unsupported order modified selection.");return Task.CompletedTask;
+        var before=game.Calls.Count;Reject(()=>BeginOrder(a,Json(new{kind="retreat",entityIds=new[]{11}})),"NOT_SUPPORTED");Check(game.Calls.Count==before,"Unsupported order modified selection.");return Task.CompletedTask;
     });
     await Test("user-owned pause cannot be resumed by bridge",()=>
     {
@@ -311,15 +353,132 @@ if(adapter!=null)
         var before=game.Calls.Count;
         Reject(()=>a.Execute("game.entities",Json(new{limit="10"})),"BAD_REQUEST");
         Reject(()=>a.Execute("game.entities",Json(new{owner=7})),"BAD_REQUEST");
-        Reject(()=>a.Execute("game.order",Json(new{kind="move",entityIds=new[]{11},position=new{x="10",y="20"}})),"BAD_REQUEST");
-        Reject(()=>a.Execute("game.order",Json(new{kind="stop",entityIds=new[]{11},expectedBattleGeneration="7"})),"BAD_REQUEST");
+        Reject(()=>BeginOrder(a,Json(new{kind="move",entityIds=new[]{11},position=new{x="10",y="20"}})),"BAD_REQUEST");
+        Reject(()=>BeginOrder(a,Json(new{kind="stop",entityIds=new[]{11},expectedBattleGeneration="7"})),"BAD_REQUEST");
         Check(game.Calls.Count==before,"Malformed arguments changed game state.");return Task.CompletedTask;
     });
 }
-await Test("expired queued work never executes on a delayed game update",async()=>
+await Test("first order waits for applied selection and a later simulation tick",async()=>
+{
+    var f=NewDelayedFixture();var pending=QueueOrder(f.Adapter,f.Queue,new{kind="move",entityIds=new[]{11},position=new{x=10f,y=20f}});
+    f.Queue.Drain();Check(!pending.IsCompleted&&f.Game.IssuedCommands.Count==0&&f.Game.SelectedEntityIds.Count==0,"First order issued against empty native selection.");
+    Check(f.Game.PendingSelectionCount==3,"Initial selection sequence missing or duplicated.");
+    f.Queue.Drain();f.Game.ApplySelectionActions();f.Queue.Drain();
+    Check(!pending.IsCompleted&&f.Game.IssuedCommands.Count==0,"Selection equality in the same tick completed the order.");
+    Check(Execute(f.Adapter,"game.state",new{}).GetProperty("eventSequence").GetInt64()==0,"Pending selection emitted success.");
+    f.Game.AdvanceTick();f.Queue.Drain();var receipt=Json(await pending.WaitAsync(TimeSpan.FromSeconds(1)));
+    Check(receipt.GetProperty("issuedAtTick").GetInt32()==101,"Receipt used the selection tick instead of command tick.");
+    Check(f.Game.IssuedCommands.Count==1&&f.Game.IssuedCommands[0].EntityIds.SequenceEqual(new[]{11}),"Command captured wrong native selection.");
+    Check(f.Game.LastDestination.x==10&&f.Game.LastDestination.y==20,"First valid move did not reach the fixture native command.");
+    f.Queue.Drain();Check(f.Game.IssuedCommands.Count==1,"Completed order executed twice.");
+});
+await Test("later tick still requires exact selected set without reselection",async()=>
+{
+    var f=NewDelayedFixture();var pending=QueueOrder(f.Adapter,f.Queue,new{kind="stop",entityIds=new[]{11,13}});
+    f.Queue.Drain();f.Game.AdvanceTick();var selections=f.Game.Calls.Count;
+    f.Game.SelectedEntityIds.Remove(13);f.Queue.Drain();
+    Check(!pending.IsCompleted&&f.Game.IssuedCommands.Count==0,"Partial selection was accepted.");
+    f.Game.SelectedEntityIds.AddRange(new[]{13,21});f.Queue.Drain();
+    Check(!pending.IsCompleted&&f.Game.IssuedCommands.Count==0,"Extra selected unit was accepted.");
+    f.Game.SelectedEntityIds.Clear();f.Game.SelectedEntityIds.Add(21);f.Queue.Drain();
+    Check(!pending.IsCompleted&&f.Game.Calls.Count==selections&&f.Game.PendingSelectionCount==0,"User selection was silently rewritten or used for the pending order.");
+    f.Game.SelectedEntityIds.Clear();f.Game.SelectedEntityIds.AddRange(new[]{13,11});f.Queue.Drain();await pending.WaitAsync(TimeSpan.FromSeconds(1));
+    Check(f.Game.IssuedCommands.Single().EntityIds.Order().SequenceEqual(new[]{11,13}),"Equivalent set in another order was mishandled.");
+});
+await Test("concurrent deferred orders cannot capture each other's selection",async()=>
+{
+    var f=NewDelayedFixture();var first=QueueOrder(f.Adapter,f.Queue,new{kind="stop",entityIds=new[]{11}});
+    var second=QueueOrder(f.Adapter,f.Queue,new{kind="attack",entityIds=new[]{13},targetId=21});
+    f.Queue.Drain();Check(f.Game.PendingSelectionCount==3&&!first.IsCompleted&&!second.IsCompleted,"Second order started before the first selection completed.");
+    f.Game.AdvanceTick();f.Queue.Drain();await first.WaitAsync(TimeSpan.FromSeconds(1));
+    Check(!second.IsCompleted&&f.Game.IssuedCommands.Single().EntityIds.SequenceEqual(new[]{11}),"First order used second selection.");
+    f.Game.AdvanceTick();f.Queue.Drain();await second.WaitAsync(TimeSpan.FromSeconds(1));
+    Check(f.Game.IssuedCommands.Count==2&&f.Game.IssuedCommands[1].EntityIds.SequenceEqual(new[]{13}),"Second order captured wrong selection.");
+});
+await Test("cancellation after selection never issues a delayed native order",async()=>
+{
+    foreach(var applyBeforeCancel in new[]{false,true})
+    {
+        var f=NewDelayedFixture();using var cancellation=new CancellationTokenSource();
+        var pending=QueueOrder(f.Adapter,f.Queue,new{kind="move",entityIds=new[]{11},position=new{x=10f,y=20f}},cancellation.Token);
+        f.Queue.Drain();if(applyBeforeCancel)f.Game.AdvanceTick();cancellation.Cancel();
+        await RejectTask(pending,"CANCELLED");f.Queue.Drain();f.Game.AdvanceTick();f.Queue.Drain();
+        Check(f.Game.IssuedCommands.Count==0,"Canceled order ran after selection applied.");
+        Check(Execute(f.Adapter,"game.state",new{}).GetProperty("eventSequence").GetInt64()==0,"Canceled order emitted success.");
+        var next=f.Queue.Enqueue(()=>true,CancellationToken.None);f.Queue.Drain();await next.WaitAsync(TimeSpan.FromSeconds(1));
+    }
+});
+await Test("stop cancels a deferred operation after its selection phase",async()=>
+{
+    var f=NewDelayedFixture();var pending=QueueOrder(f.Adapter,f.Queue,new{kind="stop",entityIds=new[]{11}});
+    f.Queue.Drain();f.Queue.Stop();await RejectTask(pending,"STOPPED");f.Game.AdvanceTick();f.Queue.Drain();
+    Check(f.Game.IssuedCommands.Count==0,"Stopped bridge issued a deferred order.");
+});
+await Test("session and local-player changes invalidate deferred orders without caller guards",async()=>
+{
+    foreach(var change in new Action<Game>[] {g=>g.BattleGeneration++,g=>g.CurrentGameID="replacement-session",g=>g.LocalPlayerId=2,g=>g.LocalPlayerBattleSlotId=2})
+    {
+        var f=NewDelayedFixture();var pending=QueueOrder(f.Adapter,f.Queue,new{kind="stop",entityIds=new[]{11}});
+        f.Queue.Drain();change(f.Game);f.Game.AdvanceTick();f.Queue.Drain();await RejectTask(pending,"STALE_BATTLE");
+        Check(f.Game.IssuedCommands.Count==0,"Deferred command crossed a session/player boundary.");
+    }
+});
+await Test("pause between phases prevents the delayed native command",async()=>
+{
+    var f=NewDelayedFixture();var pending=QueueOrder(f.Adapter,f.Queue,new{kind="stop",entityIds=new[]{11}});
+    f.Queue.Drain();f.Game.AdvanceTick();f.Time.Pause(PauseCause.UserMenu);f.Queue.Drain();await RejectTask(pending,"GAME_PAUSED");
+    f.Time.Resume(PauseCause.UserMenu);f.Game.AdvanceTick();f.Queue.Drain();
+    Check(f.Game.IssuedCommands.Count==0,"A previously rejected order executed after resuming.");
+});
+await Test("offline and battle-ready gates are rechecked after selection",async()=>
+{
+    foreach(var ended in new[]{false,true})
+    {
+        var f=NewDelayedFixture();var pending=QueueOrder(f.Adapter,f.Queue,new{kind="stop",entityIds=new[]{11}});
+        f.Queue.Drain();f.Game.AdvanceTick();if(ended)f.Game.BattleView.GameFinished=true;else f.Game.IsMultiplayerGame=true;
+        f.Queue.Drain();await RejectTask(pending,ended?"BATTLE_NOT_READY":"OFFLINE_MATCH_REQUIRED");
+        Check(f.Game.IssuedCommands.Count==0,"Deferred order bypassed battle gates.");
+    }
+});
+await Test("ownership and target visibility are rechecked before delayed command",async()=>
+{
+    foreach(var loseTarget in new[]{false,true})
+    {
+        var f=NewDelayedFixture();var pending=QueueOrder(f.Adapter,f.Queue,new{kind="attack",entityIds=new[]{11},targetId=21});
+        f.Queue.Drain();f.Game.AdvanceTick();
+        if(loseTarget)f.Entities.Items[21]=f.Entities.Items[21] with{Visible=false};else f.Entities.Items[11]=f.Entities.Items[11] with{Local=false};
+        f.Queue.Drain();await RejectTask(pending,loseTarget?"INVALID_TARGET":"INVALID_ENTITY");
+        Check(f.Game.IssuedCommands.Count==0,"Deferred command used stale entity validation.");
+    }
+});
+await Test("native failure after selection emits no successful acknowledgement or event",async()=>
+{
+    var f=NewDelayedFixture();f.Game.ThrowOnMove=true;
+    var pending=QueueOrder(f.Adapter,f.Queue,new{kind="move",entityIds=new[]{11},position=new{x=10f,y=20f}});
+    f.Queue.Drain();f.Game.AdvanceTick();f.Queue.Drain();await RejectTask(pending,"GAME_API_ERROR");
+    Check(Execute(f.Adapter,"game.state",new{}).GetProperty("eventSequence").GetInt64()==0,"Failed native command emitted success event.");
+});
+await Test("pending head remains counted against bounded queue capacity",async()=>
+{
+    var f=NewDelayedFixture();var pending=QueueOrder(f.Adapter,f.Queue,new{kind="stop",entityIds=new[]{11}});f.Queue.Drain();
+    var trailing=Enumerable.Range(0,31).Select(_=>f.Queue.Enqueue(()=>true,CancellationToken.None)).ToArray();
+    Reject(()=>f.Queue.Enqueue(()=>true,CancellationToken.None),"BUSY");f.Queue.Stop();
+    await RejectTask(pending,"STOPPED");foreach(var task in trailing)await RejectTask(task,"STOPPED");
+});
+await Test("unapplied selection times out without reselecting or issuing orders",async()=>
+{
+    var f=NewDelayedFixture();var pending=QueueOrder(f.Adapter,f.Queue,new{kind="stop",entityIds=new[]{11}});
+    f.Queue.Drain();var selections=f.Game.Calls.Count;f.Game.AdvanceTick(applySelection:false);
+    await Task.Delay(TimeSpan.FromSeconds(3.1));f.Queue.Drain();await RejectTask(pending,"SELECTION_NOT_APPLIED");
+    f.Game.AdvanceTick();f.Queue.Drain();
+    Check(f.Game.Calls.Count==selections&&f.Game.IssuedCommands.Count==0,"Timed-out selection was retried or dispatched later.");
+});
+await Test("expired queued and deferred work never executes on a delayed game update",async()=>
 {
     var q=new MainThreadQueue();var executed=0;var task=q.Enqueue(()=>++executed,CancellationToken.None);
+    var f=NewDelayedFixture();var deferred=QueueOrder(f.Adapter,f.Queue,new{kind="stop",entityIds=new[]{11}});f.Queue.Drain();
     await Task.Delay(TimeSpan.FromSeconds(12.1));q.Drain();await RejectTask(task,"EXPIRED");Check(executed==0,"Expired work executed.");
+    f.Game.AdvanceTick();f.Queue.Drain();await RejectTask(deferred,"EXPIRED");Check(f.Game.IssuedCommands.Count==0,"Expired deferred order executed.");
 });
 var report=new {scope="Plugin transport and adapter fixture tests; not live IL2CPP game proof",passed=results.Count-failed,failed,total=results.Count,elapsedSeconds=timer.Elapsed.TotalSeconds,tests=results};
 var reportPath=Path.Combine(testsDirectory,"plugin-test-results.json");

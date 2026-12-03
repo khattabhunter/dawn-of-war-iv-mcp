@@ -4,7 +4,9 @@ An original, open-source integration that connects an MCP-compatible AI client t
 
 [Source and issues](https://github.com/khattabhunter/dawn-of-war-iv-mcp)
 
-**Development preview: 0.1.0-alpha.1.** The server, plugin compilation, and automated Windows pipe/adapter tests are available. Loading the plugin in the actual game and executing gameplay commands have **not yet been verified**. Do not interpret the automated fixtures as a working-game demonstration. See [validation status](docs/VALIDATION.md).
+![Technical overview of the MCP client, local bridge and offline game connection; this is not a complete game-playing bot.](docs/media/overview.png)
+
+**Experimental alpha: 0.1.0-alpha.1.** Tested in a live offline match through an MCP SDK client, the bundled server, and the game plugin. State/resource/entity reads, pause/resume, movement and stopping were observed. Attack-move movement and attack pursuit were also observed; combat damage, kills and full-match play remain unverified. See the [validation results and limits](docs/VALIDATION.md).
 
 ## What is implemented
 
@@ -18,7 +20,7 @@ An original, open-source integration that connects an MCP-compatible AI client t
 | `dow4_issue_order` | Move, attack-move, attack and stop using owned selectable entities. |
 | `dow4_set_paused` | Pause an unpaused match and resume only a pause this bridge owns. |
 
-Every gameplay capability above still needs live validation. Control is gated to the inspected build fingerprint; unrecognized builds cannot issue orders or pause. Multiplayer, replays, editor sessions and finished battles are rejected. Only one MCP client process should connect at a time.
+Control is gated to the tested build fingerprint; unrecognized builds cannot issue orders or pause. The adapter rejects multiplayer, replays, editor sessions and finished battles. These rejection paths have fixture coverage; multiplayer was not exercised live. Only one MCP client process should connect at a time.
 
 This release does not implement production, construction, research, retreat, abilities, simulation stepping, campaign/menu control, or autonomous strategy. It does not include an LLM. The protocol server understands some future operations but hides them unless the game adapter advertises them.
 
@@ -34,7 +36,7 @@ The control gate currently recognizes `GameAssembly.dll` SHA-256:
 0106d97fe3c7739f14e26bcb5d4703ad03fabd4f81a66c43904f6bf9b6c25ce8
 ```
 
-Matching this fingerprint establishes the inspected binary, not that live testing has passed.
+Compatibility is limited to this fingerprint and the scenarios recorded in the validation results. Other builds, maps, factions and unit types need their own testing.
 
 ## Install and connect
 
@@ -61,7 +63,9 @@ Run the server's diagnostic command without an MCP client:
 node 'C:\Games\DawnOfWar4\tools\dow4-mcp\dow4-mcp.cjs' --check
 ```
 
-Both processes must use the same Windows account. The bridge has no TCP listener and no arbitrary memory, code-execution or shell tool. Session credentials stay in `%LOCALAPPDATA%\DoW4Mcp\bridge.json`; do not publish that file. Your chosen AI client controls whether observations go to a local or hosted model.
+Run the game and MCP client under the same Windows account, preferably without administrator privileges. An elevated game can cause pipe `EPERM` or `ACCESS_DENIED` failures from a normal client; close and relaunch the game normally before reconnecting. If elevation is necessary, both processes may need matching elevation. The installer and bridge do not elevate either process automatically.
+
+The bridge has no TCP listener and no arbitrary memory, code-execution or shell tool. Session credentials stay in `%LOCALAPPDATA%\DoW4Mcp\bridge.json`; do not publish that file. Your chosen AI client controls whether observations go to a local or hosted model.
 
 See [installation/removal](docs/INSTALLATION.md), [live test procedure](docs/SMOKE-TEST.md), [architecture](docs/ARCHITECTURE.md), and [security](docs/SECURITY.md).
 
@@ -69,13 +73,17 @@ See [installation/removal](docs/INSTALLATION.md), [live test procedure](docs/SMO
 
 Read fresh state and entity IDs before issuing orders. Include `expectedBattleGeneration` to reject commands from a previous match. Movement uses the native `position: {x, y}` reported by entities; `worldPosition` uses a different coordinate convention and must not be substituted. Orders change the current in-game selection to the requested units.
 
+**Resume the match before issuing orders.** The game's native handler discards ordinary orders while paused. This release rejects them with `GAME_PAUSED` before changing selection. Read state while paused, resume a bridge-owned pause, then send the order. A pause created by the player must be resumed in the game.
+
 An order acknowledgement means the native command was queued, not that units reached their destination or won a fight. Inspect subsequent entity positions and state. The server does not automatically retry commands after a timeout. A timeout can occur after a command has already taken effect.
+
+Orders use two phases: request selection, then wait for a later simulation tick and the exact requested selected units before native dispatch. Selection confirmation times out after three seconds. Cancellation or timeout can leave selection changed even when the gameplay order was not sent. While confirmation is pending, following state/pause requests wait behind it. The first move from an empty selection was verified live after this fix.
 
 Pause/resume uses the game's pause manager. If another pause reason appears, the bridge refuses to resume it. Removing the plugin while it owns a pause does not silently resume the game; use the game's own pause control.
 
 ## Build from source
 
-Use a recent .NET SDK capable of building `net6.0` (development used .NET 10), Node.js, and npm. No game DLLs or generated interop are needed to compile this plugin. NuGet resolves the pinned BepInEx build from the configured official feed.
+Use .NET SDK 10 for the fixture suite and release script, Node.js, and npm. The plugin targets `net6.0`; no game DLLs or generated interop are needed to compile it. NuGet resolves the pinned BepInEx build from the configured official feed. Users of the packaged release need Node.js, not the .NET SDK or npm.
 
 ```powershell
 dotnet restore plugin/DawnOfWarIV.McpBridge.csproj --locked-mode

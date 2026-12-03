@@ -87,6 +87,54 @@ test('missing discovery is a clear unavailable result', async () => {
   await rejectsCode(client.call('bridge.status'), 'BRIDGE_NOT_FOUND');
 });
 
+for (const code of ['EPERM', 'EACCES']) {
+  for (const delivery of ['socket event', 'synchronous connect']) {
+    test(`${code} from ${delivery} explains account/elevation without leaking connection data or retrying`, async () => {
+      const rawError = Object.assign(new Error(`${code}: connect ${discovery.pipeName}, credential=${token}`), { code });
+      let connections = 0;
+      let writes = 0;
+      let socket: Duplex | undefined;
+      const client = new BridgeClient({
+        discoveryPath: 'test-only.json',
+        readDiscovery: async () => bytes(discovery),
+        connect: () => {
+          connections++;
+          if (delivery === 'synchronous connect') throw rawError;
+          socket = new Duplex({ read() {}, write(_chunk, _encoding, callback) { writes++; callback(); } });
+          queueMicrotask(() => socket?.emit('error', rawError));
+          return socket;
+        },
+      });
+      await assert.rejects(client.call('game.order', { kind: 'stop' }), (error: unknown) => {
+        assert.ok(error instanceof BridgeError);
+        assert.equal(error.code, 'BRIDGE_ACCESS_DENIED');
+        assert.match(error.message, /same Windows account and elevation level/);
+        assert.match(error.message, /prefer starting the game normally without administrator rights/);
+        assert.equal(error.message.includes(discovery.pipeName), false);
+        assert.equal(error.message.includes(token), false);
+        return true;
+      });
+      assert.equal(connections, 1, 'A denied connection must not be retried automatically.');
+      assert.equal(writes, 0, 'A denied connection must not dispatch the order.');
+      if (socket) assert.equal(socket.destroyed, true);
+    });
+  }
+}
+
+test('other socket failures retain generic guidance and never forward raw errors', async () => {
+  const { client, socket } = clientWith((_request, connection) => {
+    connection.emit('error', Object.assign(new Error(`ECONNRESET ${discovery.pipeName} ${token}`), { code: 'ECONNRESET' }));
+  });
+  await assert.rejects(client.call('bridge.status'), (error: unknown) => {
+    assert.ok(error instanceof BridgeError);
+    assert.equal(error.code, 'BRIDGE_UNAVAILABLE');
+    assert.equal(error.message, 'The local game bridge connection failed. Inspect fresh game state before retrying any order.');
+    return true;
+  });
+  assert.equal(socket()?.requests.length, 1);
+  assert.equal(socket()?.destroyed, true);
+});
+
 test('each request rereads discovery, permitting game-session replacement', async () => {
   let reads = 0;
   const client = new BridgeClient({ discoveryPath: 'test', readDiscovery: async () => { reads++; return bytes(discovery); }, connect: () => new FakeSocket((request, socket) => socket.push(success(request, { read: reads }))) });

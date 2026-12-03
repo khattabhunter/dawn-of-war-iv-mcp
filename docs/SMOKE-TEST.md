@@ -2,6 +2,8 @@
 
 Record the release commit, game build, loader version, Windows version, and test time. Report each case as **passed**, **failed**, **not supported**, or **not run**. Unit tests and simulated bridge responses do not count as live game validation.
 
+The completed alpha.1 observations and remaining gaps are in [VALIDATION.md](VALIDATION.md). This document is the procedure for reproducing and extending those checks, not a claim that every case below has passed.
+
 ## Connection and state
 
 | Case | Expected evidence |
@@ -19,7 +21,7 @@ If a field is unavailable, it must be represented as unavailable rather than pop
 
 ## Supported commands
 
-Run only commands reported as available by `dow4_get_capabilities`. Use one local unit in an offline test match and compare the returned acknowledgement with the actual game outcome.
+Run only commands reported as available by `dow4_get_capabilities`. Use one local unit in an offline test match and compare the returned acknowledgement with the actual game outcome. Resume the match before move, attack-move, attack or stop; ordinary native orders are discarded while paused.
 
 | Case | Expected evidence |
 | --- | --- |
@@ -27,12 +29,13 @@ Run only commands reported as available by `dow4_get_capabilities`. Use one loca
 | Stop | Moving unit stops through the game's order system. |
 | Attack-move | Unit moves and responds to an encountered visible enemy as the game's order defines. |
 | Attack | Unit targets the selected visible enemy; invalid or stale targets are rejected. |
-| Retreat | Eligible unit enters the game's normal retreat behavior. |
 | Pause | Simulation visibly stops; state calls remain responsive. |
 | Resume | Simulation resumes without leaving a hidden extra pause or speed change. |
-| Step | Simulation advances for the requested bounded interval and ends in the documented pause state. |
+| Order while paused | `GAME_PAUSED` is returned; selection, position, event journal and pause remain unchanged. |
 
 Each action needs a before snapshot, tool result, and after observation. A successful RPC response alone is insufficient. If an action's outcome cannot be observed, mark its live behavior **not verified**.
+
+Retreat, simulation stepping, production, construction, research, abilities and campaign/menu automation are **not supported** in alpha.1. Do not mark them as failed live tests or imply that the current tools implement them. Attack movement alone does not verify damage, kills, target reacquisition or victory.
 
 ## Rejection and lifecycle
 

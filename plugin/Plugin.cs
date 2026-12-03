@@ -72,7 +72,7 @@ public sealed class Plugin : BasePlugin
         if (_adapter == null || _bindingError != null) throw new BridgeException("UNSUPPORTED_BUILD", "Game API signatures could not be bound. Check bridge status.");
         if (!_adapter.Methods.Contains(method)) throw new BridgeException("NOT_SUPPORTED", "This game bridge does not support that method.");
         if (FrameAge() is null or > 5000) throw new BridgeException("GAME_NOT_UPDATING", "The main game update loop is not running. Return to the game and retry.");
-        return _queue.Enqueue(() => _adapter.Execute(method, args), cancellation);
+        return _queue.EnqueueOperation(() => _adapter.CreateOperation(method, args), cancellation);
     }
     private double? FrameAge()
     {

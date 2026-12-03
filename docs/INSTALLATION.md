@@ -38,7 +38,7 @@ No token needs to be copied into the MCP configuration. The plugin creates the l
 
 ### Connection troubleshooting
 
-Run the game and MCP client under the same Windows account. Prefer launching the game normally, without administrator privileges. If a pipe connection reports `ACCESS_DENIED`, check that both processes use the same account and compatible elevation levels; an elevated game may require a matching elevated client. The bridge and installer do not elevate either process automatically.
+Run the game and MCP client under the same Windows account. Prefer launching the game normally, without administrator privileges. If a pipe connection reports `EPERM`, `ACCESS_DENIED`, or the server's access-denied diagnostic, close the game and relaunch it normally before reconnecting. An elevated game may require a matching elevated client if elevation is necessary. The bridge and installer do not elevate either process automatically. A live test encountered this mismatch; normal game launch allowed the local connection.
 
 ## First connection
 
@@ -46,6 +46,8 @@ Run the game and MCP client under the same Windows account. Prefer launching the
 2. Call `dow4_status`, followed by `dow4_get_capabilities`.
 3. Call `dow4_get_state` only when its capability is available. Compare the returned values with the game.
 4. Validate one supported action at a time using [SMOKE-TEST.md](SMOKE-TEST.md).
+
+Orders require an unpaused match. Read state and choose valid local entities first; resume a pause owned by the bridge, then send the order. A player-created pause must be resumed using the game. `GAME_PAUSED` means the bridge rejected the order before changing selection, because the native game handler would discard it while paused.
 
 An unsupported operation should return an explanatory error. Do not treat a tool merely appearing in the client as evidence of game support.
 

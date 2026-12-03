@@ -30,7 +30,7 @@ const responseSchema = z.discriminatedUnion('ok', [
 export type BridgeDiscovery = z.infer<typeof discoverySchema>;
 export type JsonObject = Record<string, unknown>;
 export type BridgeErrorCode =
-  | 'BRIDGE_NOT_FOUND' | 'BRIDGE_DISCOVERY_INVALID' | 'BRIDGE_UNAVAILABLE'
+  | 'BRIDGE_NOT_FOUND' | 'BRIDGE_DISCOVERY_INVALID' | 'BRIDGE_UNAVAILABLE' | 'BRIDGE_ACCESS_DENIED'
   | 'BRIDGE_TIMEOUT' | 'BRIDGE_PROTOCOL_ERROR' | 'BRIDGE_RESPONSE_TOO_LARGE'
   | 'REQUEST_TOO_LARGE' | 'CANCELLED' | 'UNSUPPORTED_METHOD' | 'BRIDGE_REJECTED';
 
@@ -79,6 +79,16 @@ async function readSmallFile(filePath: string): Promise<Uint8Array> {
 
 function decodeJson(bytes: Uint8Array): unknown {
   return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+}
+
+function connectionError(error: unknown, fallbackMessage: string): BridgeError {
+  // Inspect only the stable OS code. Raw socket errors contain the pipe path
+  // and must never be forwarded to a tool result or CLI output.
+  const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
+  if (code === 'EPERM' || code === 'EACCES') {
+    return new BridgeError('BRIDGE_ACCESS_DENIED', 'Windows denied access to the local game bridge. Run the game and MCP client under the same Windows account and elevation level; prefer starting the game normally without administrator rights. After relaunching, check status. Inspect fresh game state before retrying any previously dispatched order.');
+  }
+  return new BridgeError('BRIDGE_UNAVAILABLE', fallbackMessage);
 }
 
 export function parseDiscovery(bytes: Uint8Array): BridgeDiscovery {
@@ -157,12 +167,12 @@ export class BridgeClient implements BridgeTransport {
       if (signal?.aborted) { cancelled(); return; }
       try {
         socket = this.connect(discovery.pipeName);
-      } catch {
-        finish(new BridgeError('BRIDGE_UNAVAILABLE', 'Could not connect to the local game bridge. Start the game again and retry status.'));
+      } catch (error) {
+        finish(connectionError(error, 'Could not connect to the local game bridge. Start the game again and retry status.'));
         return;
       }
       socket.once('connect', () => { if (!settled) socket?.write(request); });
-      socket.on('error', () => finish(new BridgeError('BRIDGE_UNAVAILABLE', 'The local game bridge connection failed. Inspect fresh game state before retrying any order.')));
+      socket.on('error', (error: unknown) => finish(connectionError(error, 'The local game bridge connection failed. Inspect fresh game state before retrying any order.')));
       socket.on('end', () => finish(new BridgeError('BRIDGE_PROTOCOL_ERROR', 'The game bridge closed the connection without a complete response.')));
       socket.on('close', () => finish(new BridgeError('BRIDGE_UNAVAILABLE', 'The game bridge connection closed before a response was received.')));
       socket.on('data', (input: Buffer | string) => {

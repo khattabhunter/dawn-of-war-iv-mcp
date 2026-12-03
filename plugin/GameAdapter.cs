@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Diagnostics;
 using System.Reflection;
 using System.Text.Json;
 
@@ -49,7 +50,8 @@ public sealed class GameAdapter
         var pause = Method(PumpType, "Pause", 1);
         _pauseCause = Enum.Parse(pause.GetParameters()[0].ParameterType, "PauseFeature");
         // All data and mutation gates must exist before actions can be advertised.
-        foreach (var name in new[] { "IsMultiplayerGame", "IsBattleRunning", "State", "LocalPlayerId", "LocalPlayerBattleSlotId", "BattleGeneration", "BattleView" }) RequireProperty(_gameType, name);
+        foreach (var name in new[] { "IsMultiplayerGame", "IsBattleRunning", "State", "LocalPlayerId", "LocalPlayerBattleSlotId", "BattleGeneration", "CurrentGameID", "BattleView" }) RequireProperty(_gameType, name);
+        Method(_gameType.GetProperty("BattleView")!.PropertyType, "GetSelectionActor", 1);
         foreach (var name in new[] { "DoesEntityStillExist", "IsOwner", "IsSelectable", "GetEntityIdentifier", "GetEntityType", "GetBattleSlotId" }) Method(_entityType, name, 1);
         Method(_spatialType, "GetFloorPosition", 1);
         Method(_entityType, "IsVisibleInFogOfWar", 1);
@@ -74,7 +76,7 @@ public sealed class GameAdapter
                 "game.state" => State(),
                 "game.entities" => Entities(args),
                 "game.events" => Events(args),
-                "game.order" => Order(args),
+                "game.order" => throw new BridgeException("ASYNC_ORDER_REQUIRED", "Orders require the deferred main-thread operation queue."),
                 "game.pause" => Pause(args),
                 _ => throw new BridgeException("NOT_SUPPORTED", "Unsupported game command.")
             };
@@ -83,6 +85,49 @@ public sealed class GameAdapter
         {
             _log("Native game call failed: " + (ex.InnerException?.GetType().Name ?? ex.GetType().Name));
             throw new BridgeException("GAME_API_ERROR", "The native game API rejected the operation. No automatic retry was attempted.");
+        }
+    }
+    public IMainThreadOperation CreateOperation(string method, JsonElement args)
+    {
+        if (args.ValueKind != JsonValueKind.Object) throw new BridgeException("BAD_REQUEST", "params must be an object.");
+        if (!Methods.Contains(method)) throw new BridgeException("NOT_SUPPORTED", "Control is unavailable for this game build or method.");
+        return method == "game.order" ? new OrderOperation(this, args.Clone())
+            : new ImmediateOperation(() => Execute(method, args));
+    }
+
+    private sealed record PreparedOrder(string Kind, int[] Ids, object? Position, int TargetId,
+        long Generation, string? GameId, int PlayerId, int Slot, int SelectionTick, long Deadline);
+
+    private sealed class OrderOperation : IMainThreadOperation
+    {
+        private readonly GameAdapter _adapter;
+        private readonly JsonElement _args;
+        private PreparedOrder? _prepared;
+        private bool _finished;
+        public OrderOperation(GameAdapter adapter, JsonElement args) { _adapter = adapter; _args = args; }
+        public bool TryExecute(CancellationToken cancellation, out object? result)
+        {
+            result = null;
+            if (_finished) throw new InvalidOperationException("An order operation cannot be executed twice.");
+            try
+            {
+                cancellation.ThrowIfCancellationRequested();
+                if (_prepared == null)
+                {
+                    _prepared = _adapter.PrepareOrder(_args, cancellation);
+                    return false;
+                }
+                if (!_adapter.ContinueOrder(_prepared, cancellation, out result)) return false;
+                _finished = true;
+                return true;
+            }
+            catch (TargetInvocationException ex)
+            {
+                _finished = true;
+                _adapter._log("Native game call failed: " + (ex.InnerException?.GetType().Name ?? ex.GetType().Name));
+                throw new BridgeException("GAME_API_ERROR", "The native game API rejected the operation. No automatic retry was attempted.");
+            }
+            catch { _finished = true; throw; }
         }
     }
     private object Service(Type type) => _service.MakeGenericMethod(type).Invoke(null, null)
@@ -192,20 +237,37 @@ public sealed class GameAdapter
         return new { battleGeneration = Generation(game), owner, entities = output, truncated = scanned < count,
             tick = Convert.ToInt32(Member(Member(game, "BattleView")!, "CurrentTick")), capturedAt = DateTimeOffset.UtcNow.ToString("O") };
     }
-    private object Order(JsonElement args)
+    private void RequireOrderRunning(object game)
     {
-        var game = Game(); RequireLocalBattle(game, args);
+        if (!_allowControl) throw new BridgeException("NOT_SUPPORTED", "Control is unavailable for this game build.");
+        RequireLocalBattle(game);
+        if (_timeManager == null) throw new BridgeException("GAME_NOT_UPDATING", "Time manager is not ready.");
+        // LocalCommandHandler.Request silently drops normal commands while paused.
+        // Never acknowledge an order that the native handler will discard.
+        if (Boolean(Member(_timeManager, "IsPaused")))
+            throw new BridgeException("GAME_PAUSED", "Resume the offline match before issuing an order. The game discards normal orders while paused.");
+    }
+    private void ValidateOrderEntities(object entityService, int[] ids, int targetId)
+    {
+        foreach (var id in ids)
+        {
+            if (!Boolean(Call(entityService, "DoesEntityStillExist", id)) || !Boolean(Call(entityService, "IsOwner", id)) || !Boolean(Call(entityService, "IsSelectable", id)))
+                throw new BridgeException("INVALID_ENTITY", "Each commanded entity must exist, be selectable, and belong to the local player.");
+        }
+        if (targetId >= 0 && (!Boolean(Call(entityService, "DoesEntityStillExist", targetId)) ||
+            !Boolean(Call(entityService, "IsVisibleInFogOfWar", targetId)) ||
+            Boolean(Call(entityService, "IsOwner", targetId)) || Boolean(Call(entityService, "IsAlly", targetId))))
+            throw new BridgeException("INVALID_TARGET", "The attack target must be a currently visible hostile entity.");
+    }
+    private PreparedOrder PrepareOrder(JsonElement args, CancellationToken cancellation)
+    {
+        var game = Game(); RequireLocalBattle(game, args); RequireOrderRunning(game);
         var kind = PipeBridge.RequiredString(args, "kind", 32);
         if (!OrderKinds.Contains(kind)) throw new BridgeException("NOT_SUPPORTED", "This order kind is not supported by this release.");
         if (!args.TryGetProperty("entityIds", out var idsValue) || idsValue.ValueKind != JsonValueKind.Array || idsValue.GetArrayLength() is < 1 or > 64)
             throw new BridgeException("BAD_REQUEST", "entityIds must contain 1 to 64 entities from a recent snapshot.");
         var ids = idsValue.EnumerateArray().Select(EntityId).Distinct().ToArray();
         var entityService = Service(_entityType);
-        foreach (var id in ids)
-        {
-            if (!Boolean(Call(entityService, "DoesEntityStillExist", id)) || !Boolean(Call(entityService, "IsOwner", id)) || !Boolean(Call(entityService, "IsSelectable", id)))
-                throw new BridgeException("INVALID_ENTITY", "Each commanded entity must exist, be selectable, and belong to the local player.");
-        }
         object? position = null;
         var targetId = -1;
         if (kind is "move" or "attack_move")
@@ -220,29 +282,70 @@ public sealed class GameAdapter
         {
             if (!args.TryGetProperty("targetId", out var target)) throw new BridgeException("BAD_REQUEST", "Attack requires targetId.");
             targetId = EntityId(target);
-            if (!Boolean(Call(entityService, "DoesEntityStillExist", targetId)) ||
-                !Boolean(Call(entityService, "IsVisibleInFogOfWar", targetId)) ||
-                Boolean(Call(entityService, "IsOwner", targetId)) || Boolean(Call(entityService, "IsAlly", targetId)))
-                throw new BridgeException("INVALID_TARGET", "The attack target must be a currently visible hostile entity.");
         }
+        ValidateOrderEntities(entityService, ids, targetId);
         var slot = Member(game, "LocalPlayerBattleSlotId")!;
-        var beforeTick = Convert.ToInt32(Member(Member(game, "BattleView")!, "CurrentTick"));
-        // The game queues selection and orders in sequence; use its normal command handler.
+        var view = Member(game, "BattleView")!;
+        var beforeTick = Convert.ToInt32(Member(view, "CurrentTick"));
+        var generation = Generation(game);
+        var gameId = Member(game, "CurrentGameID")?.ToString();
+        var playerId = Convert.ToInt32(Member(game, "LocalPlayerId"));
+        // Resolve the observation path before mutating selection.
+        if (Call(view, "GetSelectionActor", playerId) == null)
+            throw new BridgeException("BATTLE_NOT_READY", "The local selection actor is not ready.");
+        // SelectCommand queues a SelectAction, while MoveCommandExecutor copies
+        // selection before that action is performed. Dispatching both in one
+        // batch can therefore produce an order for the previous selection.
+        cancellation.ThrowIfCancellationRequested();
         _select.Invoke(game, new[] { Enum.Parse(_selectMode, "Clear"), (object)(-1), slot });
+        cancellation.ThrowIfCancellationRequested();
         _select.Invoke(game, new[] { Enum.Parse(_selectMode, "SetMainSelection"), (object)(-1), slot });
-        foreach (var id in ids) _select.Invoke(game, new[] { Enum.Parse(_selectMode, "AddEntities"), (object)id, slot });
-        switch (kind)
+        foreach (var id in ids)
         {
-            case "move": _move.Invoke(game, new[] { position, VectorZero(), (object)(-1), false }); break;
-            case "attack_move": _attackMove.Invoke(game, new[] { position, (object)false }); break;
-            case "attack": _attack.Invoke(game, new object[] { targetId, false }); break;
+            cancellation.ThrowIfCancellationRequested();
+            _select.Invoke(game, new[] { Enum.Parse(_selectMode, "AddEntities"), (object)id, slot });
+        }
+        return new PreparedOrder(kind, ids, position, targetId, generation, gameId, playerId,
+            Convert.ToInt32(slot), beforeTick, Stopwatch.GetTimestamp() + Stopwatch.Frequency * 3);
+    }
+    private bool ContinueOrder(PreparedOrder order, CancellationToken cancellation, out object? result)
+    {
+        result = null;
+        cancellation.ThrowIfCancellationRequested();
+        var game = Game();
+        RequireOrderRunning(game);
+        if (Generation(game) != order.Generation || Member(game, "CurrentGameID")?.ToString() != order.GameId ||
+            Convert.ToInt32(Member(game, "LocalPlayerId")) != order.PlayerId ||
+            Convert.ToInt32(Member(game, "LocalPlayerBattleSlotId")) != order.Slot)
+            throw new BridgeException("STALE_BATTLE", "The battle or local player changed while selection was being applied.");
+        if (Stopwatch.GetTimestamp() > order.Deadline)
+            throw new BridgeException("SELECTION_NOT_APPLIED", "The requested selection was not confirmed within three seconds. No gameplay order was sent; selection may have changed.");
+        var view = Member(game, "BattleView")!;
+        var tick = Convert.ToInt32(Member(view, "CurrentTick"));
+        if (tick <= order.SelectionTick) return false;
+        var actor = Call(view, "GetSelectionActor", order.PlayerId);
+        if (actor == null) return false;
+        var selected = Member(actor, "SelectedEntities");
+        if (selected == null || Convert.ToInt32(Member(selected, "Count")) != order.Ids.Length) return false;
+        var selectedIds = new HashSet<int>();
+        for (var i = 0; i < order.Ids.Length; i++) selectedIds.Add(Convert.ToInt32(Call(selected, "get_Item", i)));
+        if (!selectedIds.SetEquals(order.Ids)) return false;
+        ValidateOrderEntities(Service(_entityType), order.Ids, order.TargetId);
+        // Check cancellation at the dispatch boundary. Once native dispatch
+        // starts it cannot be undone; the queue serializes through that call.
+        cancellation.ThrowIfCancellationRequested();
+        switch (order.Kind)
+        {
+            case "move": _move.Invoke(game, new[] { order.Position, VectorZero(), (object)(-1), false }); break;
+            case "attack_move": _attackMove.Invoke(game, new[] { order.Position, (object)false }); break;
+            case "attack": _attack.Invoke(game, new object[] { order.TargetId, false }); break;
             case "stop": _halt.Invoke(game, null); break;
         }
-        var result = new { status = "queued", kind, entityIds = ids, targetId = targetId < 0 ? (int?)null : targetId,
-            battleGeneration = Generation(game), issuedAtTick = beforeTick,
-            note = "Accepted by the native command facade. Check subsequent ticks and positions to confirm the gameplay effect. Unit selection now matches entityIds." };
+        result = new { status = "queued", kind = order.Kind, entityIds = order.Ids, targetId = order.TargetId < 0 ? (int?)null : order.TargetId,
+            battleGeneration = order.Generation, issuedAtTick = tick, selectionRequestedAtTick = order.SelectionTick,
+            note = "Selection was confirmed on a later simulation tick before the native order was sent. Check subsequent ticks and positions to confirm the gameplay effect. Unit selection now matches entityIds." };
         AddEvent("order_queued", result);
-        return result;
+        return true;
     }
     private object VectorZero() => Activator.CreateInstance(_vector2D, 0f, 0f)!;
     private object Pause(JsonElement args)

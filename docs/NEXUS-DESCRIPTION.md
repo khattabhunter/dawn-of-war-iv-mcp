@@ -1,66 +1,68 @@
-# Nexus page draft
+# Dawn of War IV MCP Bridge
 
-Maintainer note: Fill the release information and verified capabilities below before pasting the public description. This file is a draft, not a published mod page.
-
-**Suggested title:** Dawn of War IV MCP Bridge
-
-**Suggested summary:** Connect an MCP-compatible assistant to supported Dawn of War IV game-state and control tools through a local BepInEx bridge.
-
-**Tags:** AI-Generated Content; AI Media if this AI-written description is used. Choose the closest relevant utility tag available in the form.
-
-**Requirement:** [Dawn of War IV BepInEx Pack](https://www.nexusmods.com/warhammer40000dawnofwariv/mods/2), version specified in the release notes. This dependency is installed separately.
-
----
+Connect an MCP-compatible assistant to Dawn of War IV through native game-state and control tools. Experimental **0.1.0-alpha.1**, tested in a live offline match against AI.
 
 ## What this does
 
-Dawn of War IV MCP Bridge connects the game to an MCP-compatible client. A plugin runs inside the game, and a local server exposes the supported game operations as tools the client can call.
+A BepInEx plugin runs inside the game and communicates with a local Node.js MCP server. Your MCP client can read the match and issue supported native orders without controlling the mouse.
 
-The available operations depend on the game build and current session. The capabilities tool reports which operations are available; unsupported operations return an error.
+The release provides status/capability discovery, battle resources and ticks, owned or visible entities, move, attack-move, attack, stop and bridge-owned pause/resume. It also exposes a small journal of commands issued through the bridge.
 
-This is an integration for game observation and control. It does not include an AI model, a trained strategy, or a ready-made autonomous campaign player. You choose the MCP client and model.
+Live testing confirmed state/entity/resource reads, movement, stopping and pause/resume through an MCP SDK client. Attack-move movement and attack pursuit were observed. Damage, kills, complete matches, other factions/maps and long unattended play have not been verified.
 
-## Release information
+Bring your own MCP client and local or hosted model. This mod does not include a model, trained strategy or complete autonomous player. Production, construction, research, abilities, retreat, simulation stepping and campaign/menu automation are not implemented. Use offline single-player matches; multiplayer is unsupported.
 
-- Version: **[insert tested release version]**
-- Tested game build: **[insert exact tested build]**
-- Tested loader: **[insert exact tested loader version]**
-- Source and issue tracker: **[insert verified public GitHub URL]**
-- Verified capabilities: **[list only live-tested operations]**
-- Known limitations: **[list unsupported and untested operations]**
+## Compatibility and requirements
 
-Use the documented tools in offline single-player matches. Multiplayer compatibility is not claimed.
+- Version **0.1.0-alpha.1**, protocol **1**.
+- Tested build **6938.118397.2026-11-27T16-58-05 / 2026_11_delivery_release**, Windows x64, Unity **6000.3.23f1**, IL2CPP.
+- [Dawn of War IV BepInEx Pack](https://www.nexusmods.com/warhammer40000dawnofwariv/mods/2), **version 2 / BE.793**, installed separately.
+- Node.js **20.19 or newer** and a local MCP stdio client. Packaged users do not need npm or the .NET SDK.
+- [Source, documentation and issues](https://github.com/khattabhunter/dawn-of-war-iv-mcp).
+- [Live results and untested cases](https://github.com/khattabhunter/dawn-of-war-iv-mcp/blob/main/docs/VALIDATION.md).
 
-## Installation
+Control is enabled only for the supported binary fingerprint recorded in the README. The capabilities tool reports available tools. Use one MCP client process at a time.
 
-1. Close the game.
-2. Install the required BepInEx Pack from its own page. Launch the game once to finish its setup, then close it.
-3. Extract this mod's plugin package into the inner `DawnOfWar4` folder. The DLL should be at `BepInEx\plugins\DawnOfWarIV.McpBridge\DawnOfWarIV.McpBridge.dll`.
-4. Install/configure the included MCP server as described in the release README. It runs with Node.js and uses stdio to connect to your client.
-5. Start the game, connect the server, and call `dow4_status` and `dow4_get_capabilities` before using other tools.
+## Install and connect
 
-The MCP server and game must run under the same Windows account. No session token needs to be copied into your client configuration.
+1. Close the game. Install the required BepInEx Pack from its author's page. Launch once to generate interop files, then close.
+2. Extract this archive. Run `Install.ps1` with `-GameDirectory` pointing to the inner folder containing `DawnOfWar4.exe`, or copy the archive's `BepInEx` and `tools` folders into that folder.
+3. The plugin belongs at `BepInEx\plugins\DawnOfWarIV.McpBridge\DawnOfWarIV.McpBridge.dll`; the standalone server at `tools\dow4-mcp\dow4-mcp.cjs`.
+4. Configure your client to launch `node` with the absolute path to `dow4-mcp.cjs`. The installer generates JSON/TOML examples without editing client settings.
+5. Launch the game normally, preferably without administrator privileges, and enter an offline match. Connect, call `dow4_status` and `dow4_get_capabilities`, then refresh your client's tools if needed.
+
+Use the same Windows account for game and client. For `EPERM` or `ACCESS_DENIED`, check elevation: relaunch the game normally before reconnecting, or match privileges if elevation is necessary. Neither installer nor bridge elevates processes automatically.
+
+## Using orders
+
+Read fresh state and entity IDs. Use selectable entities owned by the local player and include the current battle generation to reject stale commands. Movement uses native `position` with **x and y**, not three-dimensional `worldPosition`. Orders change the in-game selection.
+
+**Resume before issuing orders.** The game discards ordinary commands while paused; the bridge returns `GAME_PAUSED` before changing selection. Read while paused, resume a bridge-owned pause, then send the order. Resume player-created pauses in the game.
+
+Acknowledgement means the native command was queued. Check later positions/state for the effect. Commands are not automatically retried after timeouts because an earlier command may already have taken effect. The journal records bridge activity, not combat completion.
+
+The bridge waits for selection to apply on a later simulation tick before sending an order; the first move from an empty selection was verified live after this fix. Selection confirmation has a three-second limit. Cancellation or timeout can leave selection changed even when no gameplay order was sent. Following reads/pause requests wait behind a pending order until it resolves or is cancelled.
 
 ## Local connection and privacy
 
-The bridge uses a local authenticated named pipe. It does not expose a public game-control web server. Your MCP client decides what game information it sends to a model; a hosted model may receive tool results through that client.
+The bridge uses an authenticated Windows named pipe restricted to the current user. It has no TCP listener, arbitrary memory tool or shell-execution tool. Your MCP client decides whether observations go to a local or hosted model.
 
-Do not share `%LOCALAPPDATA%\DoW4Mcp\bridge.json`: it contains the current local session token. Redact private paths and tokens from logs before reporting a problem.
+No token needs to be copied into client configuration. Do not share `%LOCALAPPDATA%\DoW4Mcp\bridge.json`; it contains the session token. Remove tokens and personal paths from bug reports.
 
-## Removal
+## Remove or roll back
 
-Close the game and stop the MCP server. Remove `BepInEx\plugins\DawnOfWarIV.McpBridge`, then remove its server entry from your MCP client. Other BepInEx mods can remain installed.
+Close the game and stop the MCP server. Remove `BepInEx\plugins\DawnOfWarIV.McpBridge`, remove the server entry from your MCP client, and remove `tools\dow4-mcp` if no longer needed. Keep backups if restoring an earlier version. Other BepInEx mods can remain installed.
 
 ## AI disclosure
 
-OpenAI Codex generated the majority of this project's initial source code and this page draft. The development process includes source review, automated checks, and the live test results described for each release. AI generation is not a claim of reliability; refer to those results and the known limitations.
+OpenAI Codex generated the majority of the initial source, documentation and this description. Development included source review, automated checks and the specific live tests above. This release contains AI-generated code and AI-written media/text. No error-free operation or playing-skill claim is made.
 
 ## Credits and permissions
 
-Original project code is provided under the MIT license. See the source repository for the full license and dependency information.
+Original source is [MIT licensed](https://github.com/khattabhunter/dawn-of-war-iv-mcp/blob/main/LICENSE). Server dependencies retain their own licenses and notices.
 
-- [BepInEx](https://github.com/BepInEx/BepInEx) and [Il2CppInterop](https://github.com/BepInEx/Il2CppInterop) provide the plugin/runtime infrastructure.
-- The [Dawn of War IV BepInEx Pack](https://www.nexusmods.com/warhammer40000dawnofwariv/mods/2) is a separate required download; its files are not redistributed in this mod.
+- [BepInEx](https://github.com/BepInEx/BepInEx) and [Il2CppInterop](https://github.com/BepInEx/Il2CppInterop) provide runtime infrastructure.
+- The [Dawn of War IV BepInEx Pack](https://www.nexusmods.com/warhammer40000dawnofwariv/mods/2) is a separate required download, not redistributed here.
 - [Model Context Protocol](https://modelcontextprotocol.io/) provides the client/server tool protocol.
 
-This is unofficial community tooling and is not affiliated with the game's creators or publishers. No game binaries, metadata, generated game interop assemblies, or other authors' mod packages are included.
+Unofficial community tooling with no affiliation to the game's creators or publishers. No game binaries, metadata, generated game interop, saves, Cheat Engine tables or other authors' mod packages are included.

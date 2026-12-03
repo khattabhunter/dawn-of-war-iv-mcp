@@ -17,6 +17,8 @@ The small `fixtures` projects are independently written ordinary .NET assemblies
 
 The entity-service fixture models its nullable entity-type filter as a reference proxy with a public default constructor and `HasValue == false`. It rejects a null reference, covering the argument shape required by the inspected generated IL2CPP wrapper. This is still a fixture-level regression check, not a test of the native marshaller.
 
+The selection fixture queues `Select` actions without changing the current selection until the test explicitly applies them. It exposes `BattleView.GetSelectionActor(playerId).SelectedEntities` as a public list field, and native command fixtures capture that list at dispatch. This reproduces the ordering hazard where a first order could otherwise capture an empty or previous selection. Tests require both a later tick and exact selected-ID equality, keep conflicting orders serialized, and verify cancellation, timeout, pause, session changes and entity invalidation before deferred dispatch. No completion acknowledgement or success event may precede native command invocation.
+
 The Windows current-user-only pipe flag is exercised for a same-user client. Access from another Windows account is not tested by this suite. Live game and cross-account validation must be recorded separately.
 
-The delayed queue expiry case deliberately waits slightly more than 12 seconds. The rest of the test run does not need a game instance.
+The selection timeout case waits slightly more than 3 seconds, and the queue expiry case waits slightly more than 12 seconds. The run does not need a game instance.
