@@ -17,6 +17,7 @@ namespace Assets.Code.Entities
         };
         public NullableEntityType? LastOwnFilter {get;private set;}
         public NullableEntityType? LastKnownFilter {get;private set;}
+        public int ExistenceCheckCount {get;private set;}
         private static void ValidateFilter(NullableEntityType filter)
         {
             ArgumentNullException.ThrowIfNull(filter);
@@ -30,11 +31,12 @@ namespace Assets.Code.Entities
         {
             ValidateFilter(filter);LastKnownFilter=filter;return Items.Keys.ToList();
         }
-        public bool DoesEntityStillExist(int id)=>Items.ContainsKey(id);
+        public bool DoesEntityStillExist(int id){ExistenceCheckCount++;return Items.ContainsKey(id);}
         public bool IsOwner(int id)=>Items[id].Local;
         public bool IsSelectable(int id)=>Items[id].Selectable;
         public string GetEntityIdentifier(int id)=>$"fixture_unit_{id}";
         public string GetEntityType(int id)=>"Unit";
+        public float GetVisionRange(int id)=>30;
         public int GetBattleSlotId(int id)=>Items[id].Local?1:2;
         public bool IsVisibleInFogOfWar(int id)=>Items[id].Visible;
         public bool IsAlly(int id)=>Items[id].Ally;

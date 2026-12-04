@@ -8,8 +8,13 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Program.cs" />
+    <Compile Include="ObservationFixtures.cs" />
+    <Compile Include="ObservationTests.cs" />
+    <Compile Include="ActionTests.cs" />
     <Compile Include="../plugin/BridgeProtocol.cs" Link="BridgeProtocol.cs" />
     <Compile Include="../plugin/GameAdapter.cs" Link="GameAdapter.cs" />
+    <Compile Include="../plugin/GameObservations.cs" Link="GameObservations.cs" />
+    <Compile Include="../plugin/GameActions.cs" Link="GameActions.cs" />
     <ProjectReference Include="fixtures/GameCore/GameCore.csproj" />
     <ProjectReference Include="fixtures/GameLib/GameLib.csproj" />
     <ProjectReference Include="fixtures/Entities/Entities.csproj" />

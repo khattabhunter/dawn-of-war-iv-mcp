@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.0-alpha.1: observations, action discovery and research recording
+
+4 December 2026. Expands the offline bridge with native entity inspection, map queries and combined observations. See [VALIDATION.md](VALIDATION.md) for measured coverage and [RESEARCH.md](RESEARCH.md) for dataset and policy integration.
+
+- Added bounded health/armour, squad state, veterancy, buffs, capture/resource-point observations and static map bounds, preserving the local player's visibility filter.
+- Added a combined main-thread snapshot with native tick, generation, schema/provenance metadata, local cumulative statistics, explicit missing values and collection limits.
+- Added per-entity catalogs for production, research, construction, upgrades and abilities. Active/passive modes, costs, readiness, cooldowns, charges and blocked reasons come from native actors where supported.
+- Blocked duplicate research starts when native queue position indicates existing work, even when the native availability flag remains true for cancellation.
+- Removed release DLL debug records containing absolute local build paths.
+- Added short-lived, single-use action handles. Execution checks current native availability, session, ownership and target relationship; selection-dependent commands wait for a later tick and exact selection.
+- Added a dependency-free Python stdio MCP client and bounded JSONL observation/action recorder with generation guards, cancellation, no automatic mutation retries and honest uncertain-outcome records.
+- Added fixture coverage for optional observations, fog filtering, action guards and the research client's real MCP interoperability. Release archives include the research client and examples; no training data or game files are redistributed.
+
+Protocol remains version **1**; update server and plugin together. Deterministic stepping/reset, campaign/menu automation, a complete combat-event stream, reward design and autonomous playing/training algorithms remain outside this release.
+
 ## 0.1.0-alpha.1: experimental offline integration
 
 3 December 2026. Initial alpha with live offline observations and automated checks. See [VALIDATION.md](VALIDATION.md) for the exact evidence and gaps.

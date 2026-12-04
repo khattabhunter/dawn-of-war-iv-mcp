@@ -3,7 +3,7 @@
 param(
     [string]$OutputDirectory,
     [ValidatePattern('^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$')]
-    [string]$Version = '0.1.0-alpha.1'
+    [string]$Version = '0.2.0-alpha.1'
 )
 
 Set-StrictMode -Version Latest
@@ -48,6 +48,17 @@ if (Test-Path -LiteralPath $ArchivePath) {
 }
 $npm = (Get-Command npm.cmd -ErrorAction Stop).Source
 $dotnet = (Get-Command dotnet -ErrorAction Stop).Source
+$pythonCommand = Get-Command python -ErrorAction SilentlyContinue
+$python = if ($pythonCommand) { $pythonCommand.Source } else { $null }
+if (-not $python -or $python -like '*\Microsoft\WindowsApps\*') {
+    # A Windows Store execution alias is not an installed interpreter. Resolve
+    # the standard Windows launcher once; all checks then use the real binary.
+    $pythonLauncher = (Get-Command py -ErrorAction Stop).Source
+    $python = ((& $pythonLauncher -3 -c 'import sys; print(sys.executable)') | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $python -PathType Leaf)) {
+        throw 'An installed Python 3.10+ interpreter is required for research checks.'
+    }
+}
 if (-not $PSCmdlet.ShouldProcess($ArchivePath, 'Restore pinned source dependencies, run checks, and build the release archive')) { return }
 
 $ServerDirectory = Join-Path $RepositoryRoot 'server'
@@ -56,6 +67,8 @@ Invoke-Checked $npm @('ci', '--ignore-scripts', '--no-fund') $ServerDirectory
 Invoke-Checked $npm @('run', 'check') $ServerDirectory
 Invoke-Checked $npm @('run', 'bundle') $ServerDirectory
 Invoke-Checked $npm @('run', 'test:bundle') $ServerDirectory
+Invoke-Checked $python @('-c', 'import sys; assert sys.version_info >= (3, 10), "Python 3.10+ is required for research checks"') $RepositoryRoot
+Invoke-Checked $python @('-m', 'unittest', 'discover', '-s', 'research/tests', '-p', 'test_*.py', '-v') $RepositoryRoot
 Invoke-Checked $dotnet @('restore', $PluginProject, '--locked-mode', '--configfile', (Join-Path $RepositoryRoot 'NuGet.Config')) $RepositoryRoot
 Invoke-Checked $dotnet @('build', $PluginProject, '--configuration', 'Release', '--no-restore', ('-p:Version=' + $Version), '-p:ContinuousIntegrationBuild=true') $RepositoryRoot
 
@@ -87,6 +100,21 @@ Copy-ReleaseFile (Join-Path $RepositoryRoot 'LICENSE') 'LICENSE'
 Copy-ReleaseFile (Join-Path $RepositoryRoot 'README.md') 'README.md'
 Copy-ReleaseFile (Join-Path $PSScriptRoot 'Install.ps1') 'Install.ps1'
 
+# Optional research client source only. Explicit paths exclude tests, collected
+# trajectories, Python caches, model weights, and any local configuration.
+foreach ($relative in @(
+    'research\__init__.py',
+    'research\README.md',
+    'research\dow4_research\__init__.py',
+    'research\dow4_research\__main__.py',
+    'research\dow4_research\mcp_client.py',
+    'research\dow4_research\recorder.py',
+    'research\examples\read-state.jsonl',
+    'research\examples\pause-resume.jsonl'
+)) {
+    Copy-ReleaseFile (Join-Path $RepositoryRoot $relative) $relative
+}
+
 $DocsDirectory = Join-Path $RepositoryRoot 'docs'
 if (Test-Path -LiteralPath $DocsDirectory -PathType Container) {
     foreach ($file in Get-ChildItem -LiteralPath $DocsDirectory -File -Recurse | Sort-Object FullName) {
@@ -102,11 +130,13 @@ $buildReport = [ordered]@{
     version = $Version
     nodeVersion = ((& node --version) | Out-String).Trim()
     dotnetSdkVersion = ((& $dotnet --version) | Out-String).Trim()
+    pythonVersion = ((& $python --version) | Out-String).Trim()
     checks = @(
         [ordered]@{ command = 'npm ci --ignore-scripts --no-fund'; status = 'passed' },
         [ordered]@{ command = 'npm run check'; status = 'passed' },
         [ordered]@{ command = 'npm run bundle'; status = 'passed' },
         [ordered]@{ command = 'npm run test:bundle'; status = 'passed' },
+        [ordered]@{ command = 'python -m unittest discover -s research/tests -p test_*.py -v'; status = 'passed' },
         [ordered]@{ command = 'dotnet restore plugin/DawnOfWarIV.McpBridge.csproj --locked-mode'; status = 'passed' },
         [ordered]@{ command = 'dotnet build plugin/DawnOfWarIV.McpBridge.csproj --configuration Release --no-restore'; status = 'passed' }
         [ordered]@{ command = 'scripts/Test-Install.ps1'; status = 'passed' }

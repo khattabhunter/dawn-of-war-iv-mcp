@@ -3,11 +3,12 @@ import type { CallToolResult, ToolAnnotations } from '@modelcontextprotocol/sdk/
 import { z } from 'zod';
 import { BridgeError, type BridgeTransport, type JsonObject } from './bridge.js';
 import {
-  capabilitiesSchema, emptyArguments, eventsArguments, listEntitiesArguments,
-  orderArguments, pauseArguments, stepArguments, type Capabilities,
+  actionsArguments, capabilitiesSchema, emptyArguments, eventsArguments,
+  inspectEntityArguments, listEntitiesArguments, mapArguments, observeArguments,
+  orderArguments, pauseArguments, performActionArguments, stepArguments, type Capabilities,
 } from './schemas.js';
 
-export const VERSION = '0.1.0-alpha.1';
+export const VERSION = '0.2.0-alpha.1';
 
 const readOnly: ToolAnnotations = {
   readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false,
@@ -139,6 +140,11 @@ export function createGameServer(bridge: BridgeTransport): GameServer {
   });
   register('dow4_get_state', 'game.state', 'Read a fresh structured game snapshot supplied by the bridge. Fields are game/build dependent; missing data is not inferred.', emptyArguments);
   register('dow4_list_entities', 'game.entities', 'List local or currently visible entities. Use returned stable IDs for later orders. Results are bounded; this does not reveal hidden enemy units.', listEntitiesArguments);
+  register('dow4_inspect_entity', 'game.inspect_entity', 'Inspect one owned or currently visible entity from a fresh snapshot. Returns only native fields available to the local player; unknown metrics remain null with unavailableFields. Preserve the bridge-provided tick, battleGeneration and provenance when recording observations.', inspectEntityArguments);
+  register('dow4_get_map', 'game.map', 'Read native map bounds and available locations for the current offline battle. Geometry and unavailable fields are reported by the bridge; this does not reveal hidden enemy entities. Use native 2D coordinates from this response without a world-Z conversion.', mapArguments);
+  register('dow4_observe', 'game.observe', 'Read state and at most 200 local or visible entities in one main-thread observation, optionally including entity details and map data. Defaults to 32 local entities with details and map. Keep the native provenance, tick, battleGeneration, truncation indicators and unavailableFields; missing values must not be inferred.', observeArguments);
+  register('dow4_get_actions', 'game.actions', 'Discover at most 256 current native action options for one owned entity. Handles bind that entity and expire after 30 seconds. Read available, blockedReasons and targetType; do not invent identifiers or assume an unavailable option can execute. Query again after expiry or a battle transition.', actionsArguments);
+  register('dow4_perform_action', 'game.perform_action', 'Request one native action using the exact actionId and battleGeneration from a fresh dow4_get_actions response. The handle binds its observed entity; do not supply entity IDs or guess native option identifiers. Supply position, targetId and direction only as required by the discovered targetType. The bridge revalidates native availability and targeting before dispatch. This can spend resources or affect combat. Returns the actual acknowledgement and fresh state when available, not proof of completion. Never automatically retry after timeout or cancellation.', performActionArguments, true);
   register('dow4_get_events', 'game.events', 'Read the bounded bridge-command journal after a sequence number. This is not a complete combat-event feed. Respect dropped-event indications.', eventsArguments);
   register('dow4_issue_order', 'game.order', 'Issue one normal offline game order to up to 64 local entities. Move/attack_move require native 2D map position {x,y}, copied from an entity.position or map snapshot; do not use worldPosition or guess a world-Z conversion. Attack requires targetId. Stop/retreat require neither. Returns bridge acknowledgement and a fresh state when available; acknowledgement does not imply the unit has finished its movement or attack. Never automatically retry on timeout.', orderArguments, true);
   register('dow4_set_paused', 'game.pause', 'Set the offline game simulation pause state using the available game adapter. Returns bridge confirmation and a fresh state. Available only when advertised by the bridge.', pauseArguments, true);

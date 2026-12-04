@@ -16,6 +16,7 @@ const entry = path.join(temp, 'dow4-mcp.cjs');
 const discoveryFile = path.join(temp, 'bridge.json');
 let pipe;
 let client;
+const requests = [];
 const sockets = new Set();
 try {
   // Child runs outside this repository with no node_modules or npm install.
@@ -39,9 +40,17 @@ try {
         if (!pending.includes('\n')) return;
         const request = JSON.parse(pending.slice(0, pending.indexOf('\n')));
         assert.equal(request.token, token);
-        const result = request.method === 'bridge.capabilities'
-          ? { methods: ['bridge.status', 'bridge.capabilities', 'game.state'], source: 'bundle test fixture' }
-          : { fixture: true, battleGeneration: 1, source: 'bundle test fixture' };
+        requests.push(request);
+        let result;
+        if (request.method === 'bridge.capabilities') {
+          result = { methods: ['bridge.status', 'bridge.capabilities', 'game.state', 'game.observe', 'game.actions', 'game.perform_action'], source: 'bundle test fixture' };
+        } else if (request.method === 'game.observe') {
+          result = { fixture: true, schemaVersion: 1, source: 'bundle test fixture', battleGeneration: 1, tick: 10, entities: [{ id: 12, health: null }], unavailableFields: ['entities.health'] };
+        } else if (request.method === 'game.actions') {
+          result = { fixture: true, battleGeneration: 1, actions: [{ actionId: '0123456789abcdef0123456789abcdef', kind: 'produce', available: true }] };
+        } else if (request.method === 'game.perform_action') {
+          result = { fixture: true, status: 'queued', actionId: request.params.actionId };
+        } else result = { fixture: true, battleGeneration: 1, source: 'bundle test fixture' };
         socket.end(JSON.stringify({ version: 1, id: request.id, ok: true, result }) + '\n');
       });
     });
@@ -63,8 +72,21 @@ try {
     const state = await client.callTool({ name: 'dow4_get_state', arguments: {} });
     assert.equal(state.isError, undefined);
     assert.equal(JSON.parse(state.content[0].text).source, 'bundle test fixture');
+    const observation = await client.callTool({ name: 'dow4_observe', arguments: { limit: 8, expectedBattleGeneration: 1 } });
+    assert.equal(observation.isError, undefined);
+    assert.equal(observation.structuredContent.tick, 10);
+    assert.equal(observation.structuredContent.entities[0].health, null);
+    assert.deepEqual(requests.find(request => request.method === 'game.observe').params, { owner: 'local', limit: 8, includeDetails: true, includeMap: true, expectedBattleGeneration: 1 });
+    const actions = await client.callTool({ name: 'dow4_get_actions', arguments: { entityId: 12 } });
+    assert.equal(actions.isError, undefined);
+    assert.deepEqual(requests.find(request => request.method === 'game.actions').params, { entityId: 12, limit: 64 });
+    const performed = await client.callTool({ name: 'dow4_perform_action', arguments: { actionId: actions.structuredContent.actions[0].actionId, expectedBattleGeneration: 1 } });
+    assert.equal(performed.isError, undefined);
+    assert.equal(performed.structuredContent.result.status, 'queued');
+    assert.equal(performed.structuredContent.state.battleGeneration, 1);
+    assert.equal(requests.filter(request => request.method === 'game.perform_action').length, 1);
   } else assert.equal(status.isError, true);
-  process.stdout.write('PASS isolated bundle: no node_modules; CLI version/help; MCP initialize/list/call' + (pipe ? '; native Windows pipe round-trip.' : '; missing bridge fails clearly.') + '\n');
+  process.stdout.write('PASS isolated bundle: no node_modules; CLI version/help; MCP initialize/list/call' + (pipe ? '; native Windows pipe; bounded observations and handle-based action fixture.' : '; missing bridge fails clearly.') + '\n');
 } finally {
   if (client) await client.close();
   for (const socket of sockets) socket.destroy();

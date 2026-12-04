@@ -7,15 +7,18 @@ flowchart LR
     A[MCP client and model] <-->|MCP over stdio| B[Node.js MCP server]
     B <-->|Authenticated local named pipe| C[BepInEx plugin]
     C <-->|Main-thread state reads and supported orders| D[Dawn of War IV]
+    E[Optional Python research recorder] <-->|MCP over stdio| B
 ```
 
 ## Responsibilities
 
 The MCP server validates tool arguments and communicates over a local named pipe. It does not read arbitrary process memory, inject code, execute shell commands for a model, or infer that an order succeeded from a successful pipe write.
 
-The plugin supplies the game-specific adapter. It discovers the supported game interfaces, reads state, and schedules supported operations on the game thread. A tool is usable only when its capability is available in the current game session. Unsupported versions, absent matches, unavailable bindings, and invalid requests must produce explicit errors.
+The plugin supplies the game-specific adapter. It discovers supported game interfaces, reads state, and schedules supported operations on the game thread. Game control also requires the recognized game-assembly fingerprint. Unknown builds may expose read-only capabilities when their bindings are available; control remains unavailable. Absent matches, unavailable bindings and invalid requests produce explicit errors.
 
 The MCP client chooses when to invoke tools. A connected server alone does not create an autonomous player, provide strategic skill, or keep a chat-based assistant running indefinitely. A separate orchestration loop can use these tools for longer sessions.
+
+The optional Python recorder is another MCP client, not a second connection to run alongside a controller. It launches the same Node entrypoint, discovers supported tools, and writes finite observations or explicit user-supplied script calls to a local trajectory file. It does not expose a new listener, train a model, or supply an autonomous strategy. See [RESEARCH.md](RESEARCH.md).
 
 ## Local bridge protocol
 
@@ -51,7 +54,7 @@ The client keeps both pipe directions open while awaiting its response, then clo
 
 This is the public contract. The presence of a tool name is not proof that its game capability is supported by a particular build. Call `dow4_get_capabilities` first.
 
-The table lists the tools exposed by version 0.1.0-alpha.1 on its supported build. Its events are only a journal of bridge-issued commands. Live observations and remaining gaps are recorded in [VALIDATION.md](VALIDATION.md).
+The table describes the **0.2.0-alpha.1 candidate** contract. Capability availability and live evidence are separate: optional native bindings can be unavailable even when the MCP server implements their schemas. Events remain a journal of bridge-issued commands. Live observations and remaining gaps are recorded in [VALIDATION.md](VALIDATION.md).
 
 | MCP tool | Bridge method | Purpose |
 | --- | --- | --- |
@@ -59,15 +62,30 @@ The table lists the tools exposed by version 0.1.0-alpha.1 on its supported buil
 | `dow4_get_capabilities` | `bridge.capabilities` | Inspect supported and unavailable operations. |
 | `dow4_get_state` | `game.state` | Read the adapter's current match snapshot. |
 | `dow4_list_entities` | `game.entities` | Read a bounded list of local or player-visible entities. |
+| `dow4_inspect_entity` | `game.inspect_entity` | Inspect one owned or currently visible entity with native provenance and explicit unavailable fields. |
+| `dow4_get_map` | `game.map` | Read available native map data and bounds without inferring missing geometry. |
+| `dow4_observe` | `game.observe` | Read state, bounded visible/local entities, and optional details/map in one main-thread observation. |
+| `dow4_get_actions` | `game.actions` | Discover bounded native action options, costs, availability and targeting for one owned entity. |
+| `dow4_perform_action` | `game.perform_action` | Request one available native action using its fresh opaque handle and battle generation. |
 | `dow4_get_events` | `game.events` | Read a bounded sequence of recent events. |
 | `dow4_issue_order` | `game.order` | Issue move, attack-move, attack or stop in an unpaused offline match. |
 | `dow4_set_paused` | `game.pause` | Set pause state when supported. |
 
-Retreat and simulation stepping have protocol definitions reserved for a later adapter; this release does not advertise or execute them. Orders require an observed time manager and reject a paused match before selection or command dispatch. The native game handler otherwise silently discards ordinary orders while paused.
+The standalone `game.order` retreat kind and simulation-stepping method remain unavailable. A native Retreat ability can instead be requested through `game.perform_action` when it is discovered, active and eligible; these are separate interfaces. Environment reset, seed control and a complete combat-event feed are not implemented. Orders and native actions require an observed time manager and reject a paused match before selection or command dispatch. The native game handler otherwise silently discards ordinary orders while paused.
 
 Orders identify entities with adapter-provided IDs. Clients must refresh state when entities disappear, ownership changes, the match changes, or the plugin session restarts. IDs must never be interpreted as arbitrary native addresses.
 
 Orders retain the FIFO queue head across updates: selection is requested first, then native dispatch waits for a later simulation tick and exact selected-ID equality. Session/player identity, pause and entity/target validity are checked again before dispatch. Selection confirmation is limited to three seconds. Cancellation or expiry can leave first-phase selection changes in place; it prevents a later gameplay command. Reads/pause requests queued behind the order wait for resolution or cancellation. A successful acknowledgement and journal entry are produced only after native invocation succeeds.
+
+## Native observation and action contract
+
+New observation envelopes carry schema version, `source: native`, battle generation, simulation tick, capture time and local-player visibility policy. Missing native measurements remain null with `unavailableFields`; list truncation remains visible. Entity queries use only owned/currently visible entities. Native map positions are two-dimensional `{x,y}` and are distinct from Unity world coordinates. A snapshot is bounded, not a complete replay or continuous event stream.
+
+Action readers bind independently for production, research, upgrades, construction and abilities. A discovered option includes native readiness/cost information and a target contract; it can be blocked or unavailable. `game.perform_action` accepts an opaque 32-hex handle, required expected battle generation and only the indicated target inputs. It does not accept arbitrary native option IDs or an arbitrary method name.
+
+Each handle binds an observed entity, option, game/player identity and a 30-second lifetime. It is single-use and consumed before dispatch or selection side effects. The plugin rechecks current ownership, native conditions, costs and targets. Construction and ability actions that depend on selection use deferred selection confirmation. An accepted action still enters the game's normal simulation: native placement/pathing checks and later completion are not established by the acknowledgement. Clients must observe the actual outcome and must not retry a timed-out action automatically.
+
+The Node mutation wrapper preserves a successful native acknowledgement even if its subsequent state read fails, returning `stateError` separately. Research trajectories preserve that distinction, the request/result pairing and each native capture time. Legacy recording uses separate state/entity calls and explicitly labels them as separate observations.
 
 ## Game version changes
 

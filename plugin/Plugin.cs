@@ -7,7 +7,7 @@ using System.Text.Json;
 
 namespace DawnOfWarIV.McpBridge;
 
-[BepInPlugin(Id, "Dawn of War IV MCP Bridge", "0.1.0")]
+[BepInPlugin(Id, "Dawn of War IV MCP Bridge", "0.2.0")]
 public sealed class Plugin : BasePlugin
 {
     public const string Id = "io.github.khattabhunter.dow4mcp";
@@ -59,7 +59,7 @@ public sealed class Plugin : BasePlugin
     private Task<object> Dispatch(string method, JsonElement args, CancellationToken cancellation)
     {
         if (method == "bridge.status") return Task.FromResult<object>(new {
-            version = "0.1.0-alpha.1", protocolVersion = 1, processId = Environment.ProcessId,
+            version = "0.2.0-alpha.1", protocolVersion = 1, processId = Environment.ProcessId,
             bindingReady = _adapter != null && _bindingError == null,
             controlBuildSupported = _controlBuildSupported, gameAssemblySha256 = _gameHash,
             lastFrameAgeMs = FrameAge(), bindingError = _bindingError,
@@ -67,8 +67,11 @@ public sealed class Plugin : BasePlugin
         if (method == "bridge.capabilities") return Task.FromResult<object>(new {
             methods = _bindingError == null && _adapter != null ? _adapter.Methods : new[] { "bridge.status", "bridge.capabilities" },
             supportedOrderKinds = _controlBuildSupported ? (_adapter?.OrderKinds ?? Array.Empty<string>()) : Array.Empty<string>(),
-            offlineOnly = true, requiresMainThread = true, version = "0.1.0-alpha.1",
-            limitations = new[] { "No campaign/menu automation", "Orders are queued native commands, not guaranteed completed actions", "Only local or currently visible entities are exposed" } });
+            supportedActionKinds = _adapter?.ActionKinds ?? Array.Empty<string>(),
+            actionBindingErrors = _adapter?.ActionBindingErrors,
+            observationSchemaVersion = 1,
+            offlineOnly = true, requiresMainThread = true, version = "0.2.0-alpha.1",
+            limitations = new[] { "No campaign/menu automation or deterministic step/reset", "Orders and actions are queued native commands, not guaranteed completed actions", "Only local or currently visible entities are exposed", "Optional observation fields may be unavailable; inspect unavailableFields", "No built-in AI model, reward function, or autonomous strategy" } });
         if (_adapter == null || _bindingError != null) throw new BridgeException("UNSUPPORTED_BUILD", "Game API signatures could not be bound. Check bridge status.");
         if (!_adapter.Methods.Contains(method)) throw new BridgeException("NOT_SUPPORTED", "This game bridge does not support that method.");
         if (FrameAge() is null or > 5000) throw new BridgeException("GAME_NOT_UPDATING", "The main game update loop is not running. Return to the game and retry.");

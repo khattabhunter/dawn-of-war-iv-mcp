@@ -13,13 +13,13 @@ namespace KingArt.GameLib
     public enum GameState { LocalPlaying, MultiplayerPlaying, MainMenu, Replay }
     public enum SelectionMode { Clear, AddEntities,SetMainSelection }
     public enum ResourceType { Requisition, Power, Population, Waaagh, ResearchPoints, Dominion, CommandPoints, VictoryPoints }
-    public sealed class Resources
+    public sealed partial class Resources
     {
         public float GetResource(int slot,ResourceType type) => type==ResourceType.Requisition?123.5f:40;
         public float GetResourceLimit(int slot,ResourceType type) => 999;
         public float GetResourceNetIncomePerSecond(int slot,ResourceType type) => 2.5f;
     }
-    public sealed class BattleView
+    public sealed partial class BattleView
     {
         public bool SystemActorsReady {get;set;}=true;
         public bool GameFinished {get;set;}
@@ -42,7 +42,7 @@ namespace KingArt.GameLib
         public bool HasSpatialModel(int id,out SpatialId spatialId){spatialId=(SpatialId)id;return true;}
         public SpatialActor GetSpatialModelActor(SpatialId id)=>new((int)id);
     }
-    public sealed class Game
+    public sealed partial class Game
     {
         public bool IsMultiplayerGame {get;set;}
         public bool IsBattleRunning {get;set;}=true;

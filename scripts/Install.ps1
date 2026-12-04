@@ -10,7 +10,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $ReleaseRoot = [IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\', '/')
 $GameRoot = [IO.Path]::GetFullPath($GameDirectory).TrimEnd('\', '/')
-$Version = '0.1.0-alpha.1'
+$Version = '0.2.0-alpha.1'
 
 function Get-SafeChild([string]$Root, [string]$Relative) {
     if ([IO.Path]::IsPathRooted($Relative) -or $Relative -match '(^|[\\/])\.\.([\\/]|$)' -or $Relative -match '[:\x00-\x1f]') { throw "Unsafe relative path: $Relative" }

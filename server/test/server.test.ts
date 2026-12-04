@@ -9,12 +9,14 @@ class TestBridge implements BridgeTransport {
   methods = ['bridge.status', 'bridge.capabilities', 'game.state', 'game.entities', 'game.events'];
   supportedOrderKinds = ['move', 'attack_move', 'attack', 'stop'];
   requests: { method: string; params: JsonObject }[] = [];
+  results = new Map<string, unknown>();
   stateError = false;
   async call(method: string, params: JsonObject = {}): Promise<unknown> {
     this.requests.push({ method, params });
     if (method === 'bridge.capabilities') return { methods: this.methods, supportedOrderKinds: this.supportedOrderKinds, source: 'test fixture' };
     if (method === 'bridge.status') return { connected: true, source: 'test fixture' };
     if (!this.methods.includes(method)) throw new BridgeError('BRIDGE_REJECTED', 'Unsupported method', 'UNSUPPORTED_METHOD');
+    if (this.results.has(method)) return this.results.get(method);
     if (method === 'game.state') {
       if (this.stateError) throw new BridgeError('BRIDGE_UNAVAILABLE', 'Fixture state unavailable.');
       return { battleGeneration: 7, source: 'test fixture', tick: 4 };
@@ -203,5 +205,195 @@ test('invalid capability reply revokes tools and reports protocol error', async 
     assert.equal(response.isError, true);
     assert.equal(payload(response).error.code, 'BRIDGE_PROTOCOL_ERROR');
     assert.deepEqual((await fixture.client.listTools()).tools.map(t => t.name).sort(), ['dow4_get_capabilities', 'dow4_status']);
+  } finally { await fixture.close(); }
+});
+
+const expandedMethods = [
+  ['dow4_inspect_entity', 'game.inspect_entity'],
+  ['dow4_get_map', 'game.map'],
+  ['dow4_observe', 'game.observe'],
+  ['dow4_get_actions', 'game.actions'],
+  ['dow4_perform_action', 'game.perform_action'],
+] as const;
+const actionId = '0123456789abcdef0123456789abcdef';
+
+test('expanded observation and action tools stay hidden unless their exact native methods are advertised', async () => {
+  const fixture = await connect();
+  try {
+    await fixture.client.callTool({ name: 'dow4_get_capabilities', arguments: {} });
+    assert.ok((await fixture.client.listTools()).tools.every(tool => !expandedMethods.some(([name]) => name === tool.name)));
+    fixture.bridge.methods.push(...expandedMethods.map(([, method]) => method), 'game.unknown_future_method');
+    await fixture.client.callTool({ name: 'dow4_get_capabilities', arguments: {} });
+    const tools = (await fixture.client.listTools()).tools;
+    for (const [name] of expandedMethods) {
+      const tool = tools.find(item => item.name === name)!;
+      assert.ok(tool, name);
+      const mutates = name === 'dow4_perform_action';
+      assert.equal(tool.annotations?.readOnlyHint, !mutates);
+      assert.equal(tool.annotations?.destructiveHint, mutates);
+      assert.equal(tool.annotations?.idempotentHint, !mutates);
+    }
+    assert.ok(!tools.some(tool => tool.name.includes('unknown_future_method')));
+    assert.ok(!tools.some(tool => tool.name === 'dow4_step'), 'Native observation support must not implicitly enable stepping.');
+    fixture.bridge.methods = ['bridge.status', 'bridge.capabilities'];
+    await fixture.client.callTool({ name: 'dow4_get_capabilities', arguments: {} });
+    assert.deepEqual((await fixture.client.listTools()).tools.map(tool => tool.name).sort(), ['dow4_get_capabilities', 'dow4_status']);
+  } finally { await fixture.close(); }
+});
+
+test('observe sends one bounded native snapshot request and preserves provenance, nulls, and truncation', async () => {
+  const fixture = await connect();
+  fixture.bridge.methods.push('game.observe');
+  const nativeSnapshot = {
+    schemaVersion: 1, source: 'native', battleGeneration: 7, tick: 45,
+    capturedAt: '2026-12-04T12:00:00Z', perspective: 'local-player', visibilityPolicy: 'owned-or-currently-visible',
+    state: { resources: { power: 100 } },
+    entities: [{ id: 12, health: null, unavailableFields: ['health'], position: { x: 5, y: 9 } }],
+    map: { bounds: null, unavailableFields: ['bounds'] }, truncated: true,
+  };
+  fixture.bridge.results.set('game.observe', nativeSnapshot);
+  try {
+    await fixture.client.callTool({ name: 'dow4_get_capabilities', arguments: {} });
+    const before = fixture.bridge.requests.length;
+    const response = await fixture.client.callTool({ name: 'dow4_observe', arguments: { expectedBattleGeneration: 7 } });
+    assert.equal(response.isError, undefined);
+    assert.deepEqual(payload(response), nativeSnapshot);
+    assert.deepEqual(response.structuredContent, nativeSnapshot);
+    assert.deepEqual(fixture.bridge.requests.slice(before), [
+      { method: 'bridge.capabilities', params: {} },
+      { method: 'game.observe', params: { owner: 'local', limit: 32, includeDetails: true, includeMap: true, expectedBattleGeneration: 7 } },
+    ]);
+    await fixture.client.callTool({ name: 'dow4_observe', arguments: { owner: 'visible', limit: 200, includeDetails: false, includeMap: false } });
+    assert.deepEqual(fixture.bridge.requests.at(-1)?.params, { owner: 'visible', limit: 200, includeDetails: false, includeMap: false });
+  } finally { await fixture.close(); }
+});
+
+test('inspection, map, and action discovery forward native identifiers and optional generation guards', async () => {
+  const fixture = await connect();
+  fixture.bridge.methods.push('game.inspect_entity', 'game.map', 'game.actions');
+  try {
+    await fixture.client.callTool({ name: 'dow4_get_capabilities', arguments: {} });
+    for (const [name, method, args, expected] of [
+      ['dow4_inspect_entity', 'game.inspect_entity', { entityId: 12, expectedBattleGeneration: 7 }, { entityId: 12, expectedBattleGeneration: 7 }],
+      ['dow4_get_map', 'game.map', { expectedBattleGeneration: 7 }, { expectedBattleGeneration: 7 }],
+      ['dow4_get_actions', 'game.actions', { entityId: 12 }, { entityId: 12, limit: 64 }],
+      ['dow4_get_actions', 'game.actions', { entityId: 12, limit: 256, expectedBattleGeneration: 7 }, { entityId: 12, limit: 256, expectedBattleGeneration: 7 }],
+    ] as const) {
+      const response = await fixture.client.callTool({ name, arguments: args });
+      assert.equal(response.isError, undefined);
+      assert.deepEqual(fixture.bridge.requests.at(-1), { method, params: expected });
+    }
+  } finally { await fixture.close(); }
+});
+
+test('expanded tools reject invalid IDs, limits, targets, unbounded handles, and unknown arguments before bridge access', async () => {
+  const fixture = await connect();
+  fixture.bridge.methods.push(...expandedMethods.map(([, method]) => method));
+  const validAction = { actionId, expectedBattleGeneration: 7 };
+  try {
+    await fixture.client.callTool({ name: 'dow4_get_capabilities', arguments: {} });
+    for (const [name, args] of [
+      ['dow4_inspect_entity', {}],
+      ['dow4_inspect_entity', { entityId: '12' }],
+      ['dow4_inspect_entity', { entityId: -1 }],
+      ['dow4_inspect_entity', { entityId: 0x8000_0000 }],
+      ['dow4_get_map', { revealHidden: true }],
+      ['dow4_get_map', { expectedBattleGeneration: -1 }],
+      ['dow4_observe', { owner: 'all' }],
+      ['dow4_observe', { limit: 201 }],
+      ['dow4_observe', { limit: 0 }],
+      ['dow4_observe', { includeDetails: 'yes' }],
+      ['dow4_get_actions', {}],
+      ['dow4_get_actions', { entityId: 12, limit: 257 }],
+      ['dow4_get_actions', { entityId: 12, limit: 0 }],
+      ['dow4_perform_action', { actionId }],
+      ['dow4_perform_action', { ...validAction, actionId: 'native-option-name' }],
+      ['dow4_perform_action', { ...validAction, actionId: 'a'.repeat(33) }],
+      ['dow4_perform_action', { ...validAction, expectedBattleGeneration: -1 }],
+      ['dow4_perform_action', { ...validAction, entityIds: [12] }],
+      ['dow4_perform_action', { ...validAction, targetId: '13' }],
+      ['dow4_perform_action', { ...validAction, position: { x: 1, y: 2, z: 3 } }],
+      ['dow4_perform_action', { ...validAction, position: { x: 100_001, y: 0 } }],
+      ['dow4_perform_action', { ...validAction, direction: { x: 0 } }],
+      ['dow4_perform_action', { ...validAction, script: 'arbitrary native call' }],
+    ] as const) {
+      const before = fixture.bridge.requests.length;
+      const response = await fixture.client.callTool({ name, arguments: args });
+      assert.equal(response.isError, true, name + ' ' + JSON.stringify(args));
+      assert.equal(fixture.bridge.requests.length, before, 'Invalid input must not even refresh capabilities.');
+    }
+  } finally { await fixture.close(); }
+});
+
+test('perform_action preserves bound handle and targeting, returns native acknowledgement once, and reads fresh state', async () => {
+  const fixture = await connect();
+  fixture.bridge.methods.push('game.perform_action');
+  const args = { actionId, expectedBattleGeneration: 7, targetId: 15, position: { x: 2, y: 3 }, direction: { x: 1, y: 0 } };
+  const acknowledgement = { status: 'queued', actionId, kind: 'ability', consumed: true };
+  fixture.bridge.results.set('game.perform_action', acknowledgement);
+  try {
+    await fixture.client.callTool({ name: 'dow4_get_capabilities', arguments: {} });
+    const before = fixture.bridge.requests.length;
+    const response = await fixture.client.callTool({ name: 'dow4_perform_action', arguments: args });
+    assert.equal(response.isError, undefined);
+    assert.deepEqual(payload(response), { result: acknowledgement, state: { battleGeneration: 7, source: 'test fixture', tick: 4 } });
+    assert.deepEqual(fixture.bridge.requests.slice(before), [
+      { method: 'bridge.capabilities', params: {} },
+      { method: 'game.perform_action', params: args },
+      { method: 'game.state', params: {} },
+    ]);
+  } finally { await fixture.close(); }
+});
+
+test('native action expiry/visibility rejection is preserved without a retry or invented success', async () => {
+  const fixture = await connect();
+  fixture.bridge.methods.push('game.perform_action', 'game.inspect_entity');
+  const original = fixture.bridge.call.bind(fixture.bridge);
+  fixture.bridge.call = async (method, params) => {
+    if (method === 'game.perform_action' || method === 'game.inspect_entity') {
+      fixture.bridge.requests.push({ method, params: params ?? {} });
+      throw new BridgeError('BRIDGE_REJECTED', 'Native fixture rejection.', method === 'game.perform_action' ? 'ACTION_EXPIRED' : 'ENTITY_NOT_VISIBLE');
+    }
+    return original(method, params);
+  };
+  try {
+    await fixture.client.callTool({ name: 'dow4_get_capabilities', arguments: {} });
+    for (const [name, method, args, code] of [
+      ['dow4_perform_action', 'game.perform_action', { actionId, expectedBattleGeneration: 7 }, 'ACTION_EXPIRED'],
+      ['dow4_inspect_entity', 'game.inspect_entity', { entityId: 15 }, 'ENTITY_NOT_VISIBLE'],
+    ] as const) {
+      const response = await fixture.client.callTool({ name, arguments: args });
+      assert.equal(response.isError, true);
+      assert.equal(payload(response).error.bridgeCode, code);
+      assert.equal(fixture.bridge.requests.filter(request => request.method === method).length, 1);
+    }
+    assert.equal(fixture.bridge.requests.filter(request => request.method === 'game.state').length, 0);
+  } finally { await fixture.close(); }
+});
+
+test('perform_action shares the existing order mutation queue and respects capability revocation at dispatch', async () => {
+  const fixture = await connect();
+  fixture.bridge.methods.push('game.order', 'game.perform_action');
+  const original = fixture.bridge.call.bind(fixture.bridge);
+  const sequence: string[] = [];
+  fixture.bridge.call = async (method, params) => {
+    if (method !== 'game.order') return original(method, params);
+    sequence.push('order-start');
+    await new Promise(resolve => setTimeout(resolve, 15));
+    fixture.bridge.methods = fixture.bridge.methods.filter(value => value !== 'game.perform_action');
+    const response = await original(method, params);
+    sequence.push('order-end');
+    return response;
+  };
+  try {
+    await fixture.client.callTool({ name: 'dow4_get_capabilities', arguments: {} });
+    const order = fixture.client.callTool({ name: 'dow4_issue_order', arguments: { kind: 'stop', entityIds: [12] } });
+    const action = fixture.client.callTool({ name: 'dow4_perform_action', arguments: { actionId, expectedBattleGeneration: 7 } });
+    const [orderResult, actionResult] = await Promise.all([order, action]);
+    assert.equal(orderResult.isError, undefined);
+    assert.equal(actionResult.isError, true);
+    assert.equal(payload(actionResult).error.code, 'UNSUPPORTED_METHOD');
+    assert.deepEqual(sequence, ['order-start', 'order-end']);
+    assert.equal(fixture.bridge.requests.filter(request => request.method === 'game.perform_action').length, 0);
   } finally { await fixture.close(); }
 });

@@ -18,6 +18,38 @@ export const position = z.object({
   y: z.number().min(-1_000_000).max(1_000_000),
 }).strict();
 const battleGeneration = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+// New native observation/action APIs use the game's actual signed Int32 IDs.
+export const nativeEntityId = z.number().int().nonnegative().max(0x7fff_ffff);
+export const nativePosition = z.object({
+  x: z.number().min(-100_000).max(100_000),
+  y: z.number().min(-100_000).max(100_000),
+}).strict();
+export const inspectEntityArguments = z.object({
+  entityId: nativeEntityId,
+  expectedBattleGeneration: battleGeneration.optional(),
+}).strict();
+export const mapArguments = z.object({
+  expectedBattleGeneration: battleGeneration.optional(),
+}).strict();
+export const observeArguments = z.object({
+  owner: z.enum(['local', 'visible']).default('local'),
+  limit: z.number().int().min(1).max(200).default(32),
+  includeDetails: z.boolean().default(true),
+  includeMap: z.boolean().default(true),
+  expectedBattleGeneration: battleGeneration.optional(),
+}).strict();
+export const actionsArguments = z.object({
+  entityId: nativeEntityId,
+  limit: z.number().int().min(1).max(256).default(64),
+  expectedBattleGeneration: battleGeneration.optional(),
+}).strict();
+export const performActionArguments = z.object({
+  actionId: z.string().length(32).regex(/^[A-Fa-f0-9]{32}$/),
+  expectedBattleGeneration: battleGeneration,
+  position: nativePosition.optional(),
+  targetId: nativeEntityId.optional(),
+  direction: nativePosition.optional(),
+}).strict();
 export const orderArguments = z.object({
   kind: z.enum(['move', 'attack_move', 'attack', 'stop', 'retreat']),
   entityIds: z.array(entityId).min(1).max(64),

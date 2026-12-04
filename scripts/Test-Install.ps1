@@ -53,7 +53,7 @@ foreach ($file in Get-ChildItem -LiteralPath $release -File -Recurse | Sort-Obje
     $entries += [ordered]@{ path = $file.FullName.Substring($release.Length).TrimStart('\', '/').Replace('\', '/'); bytes = $file.Length; sha256 = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }
 }
 $manifestPath = Join-Path $release 'release-manifest.json'
-$manifestText = [ordered]@{ schemaVersion = 1; version = '0.1.0-alpha.1'; files = $entries } | ConvertTo-Json -Depth 5
+$manifestText = [ordered]@{ schemaVersion = 1; version = '0.2.0-alpha.1'; files = $entries } | ConvertTo-Json -Depth 5
 Write-Text $manifestPath $manifestText
 $installer = Join-Path $release 'Install.ps1'
 $ownedPlugin = Join-Path $game 'BepInEx\plugins\DawnOfWarIV.McpBridge\DawnOfWarIV.McpBridge.dll'
@@ -94,7 +94,7 @@ Expect-Error { & $installer -GameDirectory $game } '*integrity check failed*'
 [IO.File]::WriteAllBytes($payload, $originalPayload)
 $passed.Add('Tampered payload is rejected before writes')
 
-$badManifest = [ordered]@{ schemaVersion = 1; version = '0.1.0-alpha.1'; files = @([ordered]@{path='../escape';bytes=1;sha256=('0' * 64)}) }
+$badManifest = [ordered]@{ schemaVersion = 1; version = '0.2.0-alpha.1'; files = @([ordered]@{path='../escape';bytes=1;sha256=('0' * 64)}) }
 Write-Text $manifestPath ($badManifest | ConvertTo-Json -Depth 5)
 Expect-Error { & $installer -GameDirectory $game } '*Unsafe relative path*'
 Write-Text $manifestPath $manifestText

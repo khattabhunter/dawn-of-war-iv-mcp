@@ -39,6 +39,9 @@ jobs:
         run: node dist/index.js --version
       - name: Build and verify standalone server
         run: npm run bundle && npm run test:bundle
+      - name: Test Python research client and real SDK interoperability
+        working-directory: .
+        run: python -m unittest discover -s research/tests -p 'test_*.py' -v
 
   windows:
     name: Windows plugin and transport
@@ -62,6 +65,8 @@ jobs:
       - name: Build server and run Windows MCP tests
         working-directory: server
         run: npm run check
+      - name: Test Windows research subprocess behavior
+        run: python -m unittest discover -s research/tests -p 'test_*.py' -v
       - name: Restore pinned loader references
         run: dotnet restore plugin/DawnOfWarIV.McpBridge.csproj --locked-mode
       - name: Compile plugin

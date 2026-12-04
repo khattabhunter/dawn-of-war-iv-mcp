@@ -52,6 +52,11 @@ Initially only `dow4_status` and `dow4_get_capabilities` are exposed. Call `dow4
 | `dow4_get_capabilities` | `bridge.capabilities` | Discover implemented, validated functions |
 | `dow4_get_state` | `game.state` | Read fresh game state |
 | `dow4_list_entities` | `game.entities` | Read local/visible entities, at most 200 |
+| `dow4_inspect_entity` | `game.inspect_entity` | Read available native details for one owned or visible entity |
+| `dow4_get_map` | `game.map` | Read available native map bounds and locations |
+| `dow4_observe` | `game.observe` | Read one combined state/entities/details/map observation, at most 200 entities |
+| `dow4_get_actions` | `game.actions` | Discover at most 256 native action options for one owned entity |
+| `dow4_perform_action` | `game.perform_action` | Request one freshly discovered native action |
 | `dow4_get_events` | `game.events` | Read at most 100 events after a sequence |
 | `dow4_issue_order` | `game.order` | Submit a normal game order for at most 64 entities |
 | `dow4_set_paused` | `game.pause` | Set the simulation pause state |
@@ -62,6 +67,20 @@ This list describes the server's understood protocol. **It does not claim that e
 Orders accept `kind` (`move`, `attack_move`, `attack`, `stop`, or `retreat`) and `entityIds`. Move and attack-move need a **native 2D map** `position` containing x/y, copied from an entity's `position` or a map snapshot. Do not pass `worldPosition` or guess a world-Z conversion. Attack needs `targetId`. Stop and retreat accept neither. Copy IDs and positions from fresh game observations; do not infer memory addresses. Pass `expectedBattleGeneration` from the state with mutation calls to reject stale orders after mission transitions.
 
 Mutation tools return the **bridge's actual acknowledgement**, plus a fresh state when available. `accepted`/`queued` does not mean that movement or combat has completed. If the follow-up state read fails, `stateError` preserves that distinction. A timeout or cancellation after dispatch can leave the outcome uncertain: inspect game state before deciding whether to retry. The server never automatically retries game orders and serializes mutations from the same MCP process.
+
+### Expanded observations and native actions
+
+These tools are understood by the server and remain hidden until their exact methods are advertised by the installed bridge. Their presence in this source does not establish live validation of a particular game build.
+
+`dow4_observe` accepts `owner` (`local` or `visible`, default `local`), `limit` (1–200, default 32), `includeDetails` (default `true`), and `includeMap` (default `true`). It requests one combined native observation rather than stitching several server-side reads together. `dow4_inspect_entity` requires a numeric, nonnegative signed 32-bit `entityId`. Both tools and `dow4_get_map` accept an optional `expectedBattleGeneration` guard.
+
+Native observations carry their own `schemaVersion`, `source`, `battleGeneration`, `tick`, `capturedAt`, `perspective`, and `visibilityPolicy`. Preserve these fields with recordings. The server passes them through without manufacturing a tick or timestamp. Unknown metrics remain `null` with `unavailableFields`; absence of a value is not zero. Respect truncation indicators and the local-player visibility policy. No tool enables hidden-enemy inspection.
+
+`dow4_get_actions` requires one owned entity's numeric `entityId`, with `limit` (1–256, default 64) and optional `expectedBattleGeneration`. Discover owned entities first, then inspect the entity of interest. The bridge returns current options with availability, blocking reasons, targeting information, and opaque action handles. An advertised option is not necessarily executable; native availability can change after the observation.
+
+`dow4_perform_action` accepts a 32-character hexadecimal `actionId` copied from that discovery and **requires** `expectedBattleGeneration`. The handle binds the observed entity and expires after 30 seconds. Optional `position`, `targetId`, and `direction` must match the discovered option's targeting requirements. Position/direction are strict `{x,y}` objects with finite coordinates within ±100,000; `targetId` is a numeric nonnegative signed 32-bit ID. The plugin rechecks the handle, battle, ownership, target, and native availability before execution. There is no generic native-call, script, or guessed-option escape hatch.
+
+Action handles are gameplay references, not the bridge's authentication token. Research clients should preserve handles when needed for a deliberate subsequent action while excluding discovery credentials. Trajectory recording belongs in a client or harness; this server does not write recordings or accept output file paths through MCP.
 
 This initial release supports **one MCP client process at a time**. Every bridge call from that process is serialized for the plugin's single pipe listener. A second MCP process can receive a bridge-busy/unavailable error. Close the unused client before retrying. The socket stays full-duplex open while waiting for its response, allowing the plugin to detect a cancelled/disconnected caller.
 

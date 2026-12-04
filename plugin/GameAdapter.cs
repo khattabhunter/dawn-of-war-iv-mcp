@@ -6,7 +6,7 @@ using System.Text.Json;
 namespace DawnOfWarIV.McpBridge;
 
 /// <summary>Explicit bindings to independently inspected native game APIs.</summary>
-public sealed class GameAdapter
+public sealed partial class GameAdapter
 {
     private readonly Action<object> _log;
     private readonly Type _gameType, _entityType, _spatialType;
@@ -23,9 +23,11 @@ public sealed class GameAdapter
     private readonly Queue<object> _events = new();
     private long _oldestSequence = 1;
     public Type PumpType { get; }
-    public string[] Methods => _allowControl
-        ? new[] { "bridge.status", "bridge.capabilities", "game.state", "game.entities", "game.events", "game.order", "game.pause" }
-        : new[] { "bridge.status", "bridge.capabilities", "game.state", "game.entities", "game.events" };
+    public string[] Methods => new[] { "bridge.status", "bridge.capabilities", "game.state", "game.entities", "game.events",
+            "game.inspect_entity", "game.map", "game.observe" }
+        .Concat(CanReadActions ? new[] { "game.actions" } : Array.Empty<string>())
+        .Concat(_allowControl ? new[] { "game.order", "game.pause" } : Array.Empty<string>())
+        .Concat(CanPerformActions ? new[] { "game.perform_action" } : Array.Empty<string>()).ToArray();
     public string[] OrderKinds => _allowControl ? new[] { "move", "attack_move", "attack", "stop" } : Array.Empty<string>();
 
     public GameAdapter(Action<object> log, bool allowControl = false)
@@ -60,6 +62,7 @@ public sealed class GameAdapter
         RequireProperty(PumpType, "CurrentCauses");
         if (_vector2D.GetConstructor(new[] { typeof(float), typeof(float) }) == null)
             throw new MissingMethodException("Vectrics.Vector2D(float,float)");
+        InitializeActions();
     }
     public void ObserveTimeManager(object manager)
     {
@@ -76,6 +79,11 @@ public sealed class GameAdapter
                 "game.state" => State(),
                 "game.entities" => Entities(args),
                 "game.events" => Events(args),
+                "game.inspect_entity" => InspectEntity(args),
+                "game.map" => Map(args),
+                "game.observe" => Observe(args),
+                "game.actions" => Actions(args),
+                "game.perform_action" => throw new BridgeException("ASYNC_ORDER_REQUIRED", "Actions require the deferred main-thread operation queue."),
                 "game.order" => throw new BridgeException("ASYNC_ORDER_REQUIRED", "Orders require the deferred main-thread operation queue."),
                 "game.pause" => Pause(args),
                 _ => throw new BridgeException("NOT_SUPPORTED", "Unsupported game command.")
@@ -91,7 +99,8 @@ public sealed class GameAdapter
     {
         if (args.ValueKind != JsonValueKind.Object) throw new BridgeException("BAD_REQUEST", "params must be an object.");
         if (!Methods.Contains(method)) throw new BridgeException("NOT_SUPPORTED", "Control is unavailable for this game build or method.");
-        return method == "game.order" ? new OrderOperation(this, args.Clone())
+        return method == "game.perform_action" ? CreateActionOperation(args.Clone())
+            : method == "game.order" ? new OrderOperation(this, args.Clone())
             : new ImmediateOperation(() => Execute(method, args));
     }
 
@@ -184,7 +193,7 @@ public sealed class GameAdapter
     }
     private object Entities(JsonElement args)
     {
-        var game = Game(); RequireLocalBattle(game);
+        var game = Game(); RequireLocalBattle(game, args);
         var owner = args.TryGetProperty("owner", out var o) ? (o.ValueKind == JsonValueKind.String ? o.GetString() : null) : "local";
         if (owner is not ("local" or "visible")) throw new BridgeException("BAD_REQUEST", "owner must be local or visible.");
         var limit = Integer(args, "limit", 100, 1, 200);
@@ -204,7 +213,7 @@ public sealed class GameAdapter
         if (count is < 0 or > 100000) throw new BridgeException("INVALID_GAME_STATE", "Entity count is outside the supported range.");
         var output = new List<object>();
         var scanned = 0;
-        for (; scanned < count && output.Count < limit; scanned++)
+        for (; scanned < Math.Min(count, 4096) && output.Count < limit; scanned++)
         {
             var id = Convert.ToInt32(Call(list, "get_Item", scanned));
             if (!Boolean(Call(entityService, "DoesEntityStillExist", id))) continue;

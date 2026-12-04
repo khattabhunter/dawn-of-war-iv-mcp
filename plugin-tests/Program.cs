@@ -480,6 +480,8 @@ await Test("expired queued and deferred work never executes on a delayed game up
     await Task.Delay(TimeSpan.FromSeconds(12.1));q.Drain();await RejectTask(task,"EXPIRED");Check(executed==0,"Expired work executed.");
     f.Game.AdvanceTick();f.Queue.Drain();await RejectTask(deferred,"EXPIRED");Check(f.Game.IssuedCommands.Count==0,"Expired deferred order executed.");
 });
+await ObservationTests.Run(Test);
+await ActionTests.Run(Test);
 var report=new {scope="Plugin transport and adapter fixture tests; not live IL2CPP game proof",passed=results.Count-failed,failed,total=results.Count,elapsedSeconds=timer.Elapsed.TotalSeconds,tests=results};
 var reportPath=Path.Combine(testsDirectory,"plugin-test-results.json");
 await File.WriteAllTextAsync(reportPath,JsonSerializer.Serialize(report,new JsonSerializerOptions{WriteIndented=true}));

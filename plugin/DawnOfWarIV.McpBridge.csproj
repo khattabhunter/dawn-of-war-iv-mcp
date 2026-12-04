@@ -5,10 +5,15 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <AssemblyName>DawnOfWarIV.McpBridge</AssemblyName>
-    <Version>0.1.0</Version>
+    <Version>0.2.0-alpha.1</Version>
     <Description>Local offline game bridge for Dawn of War IV MCP.</Description>
     <EnableDynamicLoading>true</EnableDynamicLoading>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <!-- Keep personal build paths out of the public DLL's CodeView record. -->
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
   <ItemGroup Condition="'$(BepInExDir)' == ''">
     <PackageReference Include="BepInEx.Unity.IL2CPP" Version="6.0.0-be.793" PrivateAssets="all" />

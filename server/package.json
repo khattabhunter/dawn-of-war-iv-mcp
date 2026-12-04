@@ -1,6 +1,6 @@
 {
   "name": "dow4-mcp-server",
-  "version": "0.1.0-alpha.1",
+  "version": "0.2.0-alpha.1",
   "description": "Local MCP server for the Dawn of War IV game bridge",
   "type": "module",
   "private": true,

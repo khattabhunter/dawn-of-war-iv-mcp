@@ -4,9 +4,9 @@ An original, open-source integration that connects an MCP-compatible AI client t
 
 [Source and issues](https://github.com/khattabhunter/dawn-of-war-iv-mcp) · [Nexus Mods page](https://www.nexusmods.com/warhammer40000dawnofwariv/mods/29)
 
-![Technical overview of the MCP client, local bridge and offline game connection; this is not a complete game-playing bot.](docs/media/overview.png)
+![Original bridge architecture: MCP client, local bridge and offline game connection. The table below describes the expanded capabilities.](docs/media/overview.png)
 
-**Experimental alpha: 0.1.0-alpha.1.** Tested in a live offline match through an MCP SDK client, the bundled server, and the game plugin. State/resource/entity reads, pause/resume, movement and stopping were observed. Attack-move movement and attack pursuit were also observed; combat damage, kills and full-match play remain unverified. See the [validation results and limits](docs/VALIDATION.md).
+**Experimental alpha: 0.2.0-alpha.1.** A model-independent bridge for offline game control and research. It exposes bounded native observations and action catalogs through MCP, plus a dependency-free Python trajectory client. Bring your own local or hosted model and learning system. See the [validation results and limits](docs/VALIDATION.md) and [research guide](docs/RESEARCH.md).
 
 ## What is implemented
 
@@ -16,13 +16,24 @@ An original, open-source integration that connects an MCP-compatible AI client t
 | `dow4_get_capabilities` | Discover methods and order kinds exposed by the running plugin. |
 | `dow4_get_state` | Local offline battle tick, resources, player slot, pause state and battle generation. |
 | `dow4_list_entities` | Up to 200 owned or currently visible entities, including IDs and native map positions. |
+| `dow4_inspect_entity` | Health/armour, squad state and member health, structures, veterancy, buffs, capture state and resource production when native actors expose them. |
+| `dow4_get_map` | Native playable boundary/bounds and visible or owned resource/capture locations. No hidden map entities or pathability grid. |
+| `dow4_observe` | State, detailed entities, local statistics and optional map in one main-thread snapshot, with tick, generation, schema and visibility provenance. |
+| `dow4_get_actions` | Per-entity production, research, upgrades, construction and abilities, including passive/active status, costs, conditions, cooldowns and charges where available. |
+| `dow4_perform_action` | Execute a freshly discovered, single-use action handle after native availability, ownership, session and target checks. |
 | `dow4_get_events` | Recent commands issued through this bridge; not a complete combat-event feed. |
 | `dow4_issue_order` | Move, attack-move, attack and stop using owned selectable entities. |
 | `dow4_set_paused` | Pause an unpaused match and resume only a pause this bridge owns. |
 
-Control is gated to the tested build fingerprint; unrecognized builds cannot issue orders or pause. The adapter rejects multiplayer, replays, editor sessions and finished battles. These rejection paths have fixture coverage; multiplayer was not exercised live. Only one MCP client process should connect at a time.
+Control is gated to the tested build fingerprint; unrecognized builds cannot issue orders, perform native actions or pause. The adapter rejects multiplayer, replays, editor sessions and finished battles. These rejection paths have fixture coverage; multiplayer was not exercised live. Only one MCP client process should connect at a time.
 
-This release does not implement production, construction, research, retreat, abilities, simulation stepping, campaign/menu control, or autonomous strategy. It does not include an LLM. The protocol server understands some future operations but hides them unless the game adapter advertises them.
+This release does not implement deterministic simulation stepping/reset, campaign/menu control, a complete combat-event stream, reward functions or autonomous strategy. Ability families and target types are explicitly limited; discovery reports blocked reasons instead of inventing an executable action. A passive ability is observable, not something the AI can activate. Missing optional native fields are null and listed in `unavailableFields` when a read/binding failed. New game builds can expose different subsets: always discover live capabilities.
+
+## AI experiments and local models
+
+Any client implementing local stdio MCP can use the bridge. Models without native MCP support need a host that presents tool schemas to the model and calls the chosen tools; a model file alone cannot connect to the game. Nothing in this project requires a hosted model API.
+
+The [Python research harness](research/README.md) records observations and explicitly supplied actions as JSONL, including native ticks, generation changes, errors and uncertain outcomes. It also offers a client API for your own policy. It does not train a model or pretend that a real-time wait is a deterministic simulation step. Start with read-only recordings and evaluate action effects in later observations; see [research workflow and limits](docs/RESEARCH.md).
 
 ## Requirements
 
@@ -73,7 +84,9 @@ See [installation/removal](docs/INSTALLATION.md), [live test procedure](docs/SMO
 
 Read fresh state and entity IDs before issuing orders. Include `expectedBattleGeneration` to reject commands from a previous match. Movement uses the native `position: {x, y}` reported by entities; `worldPosition` uses a different coordinate convention and must not be substituted. Orders change the current in-game selection to the requested units.
 
-**Resume the match before issuing orders.** The game's native handler discards ordinary orders while paused. This release rejects them with `GAME_PAUSED` before changing selection. Read state while paused, resume a bridge-owned pause, then send the order. A pause created by the player must be resumed in the game.
+For economy or ability commands, call `dow4_get_actions` for an owned entity and select an action with `available: true`. Pass its `actionId` and the required `expectedBattleGeneration` to `dow4_perform_action`; use only the target inputs described by that action. Handles expire after 30 seconds and are consumed before dispatch/selection side effects. Execution re-reads native conditions and costs. Placement, pathing and detailed ability targeting still belong to the game's simulation, so `queued` is not proof of successful completion. Construction and abilities use the same deferred selection confirmation as orders.
+
+**Resume the match before issuing orders.** The game's native handler discards ordinary orders while paused. A call that starts while paused returns `GAME_PAUSED` before changing selection. If a pause begins while selection is already pending, selection may already have changed, but gameplay dispatch is rejected. Read state while paused, resume a bridge-owned pause, then send the order. A pause created by the player must be resumed in the game.
 
 An order acknowledgement means the native command was queued, not that units reached their destination or won a fight. Inspect subsequent entity positions and state. The server does not automatically retry commands after a timeout. A timeout can occur after a command has already taken effect.
 
@@ -83,7 +96,7 @@ Pause/resume uses the game's pause manager. If another pause reason appears, the
 
 ## Build from source
 
-Use .NET SDK 10 for the fixture suite and release script, Node.js, and npm. The plugin targets `net6.0`; no game DLLs or generated interop are needed to compile it. NuGet resolves the pinned BepInEx build from the configured official feed. Users of the packaged release need Node.js, not the .NET SDK or npm.
+Use .NET SDK 10 for the fixture suite and release script, Node.js, and npm. The release build also requires Python 3.10+ for the research client tests; Python is optional for normal MCP use. The plugin targets `net6.0`; no game DLLs or generated interop are needed to compile it. NuGet resolves the pinned BepInEx build from the configured official feed. Users of the packaged release need Node.js, not the .NET SDK or npm.
 
 ```powershell
 dotnet restore plugin/DawnOfWarIV.McpBridge.csproj --locked-mode
